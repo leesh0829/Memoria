@@ -12,6 +12,116 @@ namespace Memoria.Tests.ViewModels;
 public class ChecklistViewModelTests
 {
     [Fact]
+    public async Task University_items_are_separate_and_excluded_from_company_Read()
+    {
+        var sut = CreateSut();
+        sut.Load(SeedNote());
+        await sut.AddUniversityTaskCommand.ExecuteAsync(null);
+        var university = sut.Items.Single();
+        university.Text = "대학교 활동일지";
+        university.WorkStartTime = "12:00";
+        university.WorkEndTime = "12:30";
+        sut.AddTask();
+        var company = sut.Items.Single(i => !i.IsUniversity);
+        company.Text = "설비 점검 [13:00 ~ 14:00]";
+        sut.UniversityView.Cast<ChecklistItemViewModel>().Should().ContainSingle().Which.Should().Be(university);
+        sut.TasksView.Cast<ChecklistItemViewModel>().Should().ContainSingle().Which.Should().Be(company);
+        await sut.SetReadModeCommand.ExecuteAsync(null);
+        sut.TaskOutput.Should().Be("1. 설비 점검");
+        sut.IssueOutput.Should().NotContain("대학교");
+        var saved = _checklist.Items.Single(i => i.Id == university.Id);
+        saved.IsUniversity.Should().BeTrue();
+        saved.WorkStartTime.Should().Be("12:00");
+        saved.WorkEndTime.Should().Be("12:30");
+    }
+
+    [Fact]
+    public async Task Invalid_time_keeps_dirty_draft_without_overwriting_stored_values()
+    {
+        var sut = CreateSut();
+        sut.Load(SeedNote());
+        sut.AddTask();
+        var item = sut.Items.Single();
+        item.Text = "설비 점검";
+        item.WorkStartTime = "13:00";
+        item.WorkEndTime = "12:00";
+        await sut.FlushSavesAsync();
+        item.IsDirty.Should().BeTrue();
+        item.WorkEndTime.Should().Be("12:00");
+        _checklist.Items.Single(i => i.Id == item.Id).WorkStartTime.Should().BeNullOrEmpty();
+        sut.OperationError.Should().NotBeEmpty();
+        item.WorkEndTime = "14:00";
+        await sut.FlushSavesAsync();
+        item.IsDirty.Should().BeFalse();
+        _checklist.Items.Single(i => i.Id == item.Id).WorkEndTime.Should().Be("14:00");
+    }
+
+    [Fact]
+    public void Changing_university_flag_moves_item_between_views()
+    {
+        var sut = CreateSut();
+        sut.Load(SeedNote());
+        sut.AddTask();
+        var item = sut.Items.Single();
+        item.IsUniversity = true;
+        sut.TasksView.Cast<ChecklistItemViewModel>().Should().BeEmpty();
+        sut.UniversityView.Cast<ChecklistItemViewModel>().Should().ContainSingle();
+        item.IsUniversity = false;
+        sut.TasksView.Cast<ChecklistItemViewModel>().Should().ContainSingle();
+        sut.UniversityView.Cast<ChecklistItemViewModel>().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Time_edit_during_save_stays_dirty_until_the_new_snapshot_is_saved()
+    {
+        var sut = CreateSut();
+        sut.Load(SeedNote());
+        sut.AddTask();
+        var item = sut.Items.Single();
+        item.Text = "점검";
+        item.WorkStartTime = "09:00";
+        item.WorkEndTime = "10:00";
+        _checklist.AfterUpdateItems = () =>
+        {
+            item.WorkStartTime = "09:30";
+            item.WorkEndTime = "10:30";
+            _checklist.AfterUpdateItems = null;
+        };
+        await sut.FlushSavesAsync();
+        item.IsDirty.Should().BeTrue();
+        item.WorkStartTime.Should().Be("09:30");
+        _checklist.Items.Single(i => i.Id == item.Id).WorkStartTime.Should().Be("09:00");
+        await sut.FlushSavesAsync();
+        item.IsDirty.Should().BeFalse();
+        _checklist.Items.Single(i => i.Id == item.Id).WorkEndTime.Should().Be("10:30");
+    }
+
+    [Fact]
+    public async Task Completion_and_client_metadata_do_not_persist_invalid_time_draft()
+    {
+        var note = SeedNote();
+        _checklist.AddItem(new ChecklistItem
+        {
+            NoteId = note.Id, Kind = ItemKind.Task, Text = "설비 점검",
+            WorkStartTime = "09:00", WorkEndTime = "10:00",
+        });
+        var sut = CreateSut();
+        sut.Load(note);
+        var item = sut.Items.Single();
+        item.WorkStartTime = "11:00";
+        await sut.ToggleDoneCommand.ExecuteAsync(item);
+        item.ClientId = 5;
+        await sut.CommitClientCommand.ExecuteAsync(item);
+        var stored = _checklist.Items.Single(i => i.Id == item.Id);
+        stored.WorkStartTime.Should().Be("09:00");
+        stored.WorkEndTime.Should().Be("10:00");
+        stored.Done.Should().BeTrue();
+        stored.ClientId.Should().Be(5);
+        item.WorkStartTime.Should().Be("11:00");
+        item.IsDirty.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Handoffs_HaveTheirOwnSectionCompletionAndReadOutput()
     {
         var sut = CreateSut();

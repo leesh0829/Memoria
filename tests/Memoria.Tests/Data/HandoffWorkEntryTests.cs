@@ -152,4 +152,33 @@ public class HandoffWorkEntryTests
         items.UpdateItems([blank]);
         entries.GetAll().Should().ContainSingle().Which.Id.Should().Be(ordinary.Id);
     }
+
+    [Fact]
+    public void Handoff_StripsLegacyTimes_HidesUniversity_AndRestoresSupplementaryDetails()
+    {
+        using var db = new TestDb();
+        var noteId = new NoteRepository(db.Factory).Create(new Note { Type = NoteType.Checklist });
+        var items = new ChecklistRepository(db.Factory);
+        var entries = new WorkEntryRepository(db.Factory);
+        var item = new ChecklistItem { NoteId = noteId, Kind = ItemKind.Handoff, Text = "[10:30 ~ 11:00] [김대리] 점검" };
+        items.AddItem(item);
+        var entry = entries.GetAll().Single();
+        entry.Request.Should().Be("[김대리] 점검");
+        entry.Action = "추가 조치";
+        entry.Request = "[12:00 ~ 13:00] 보완한 점검";
+        entries.Save(entry);
+        item.Text = "[14:00 ~ 15:00] [김대리] 점검";
+        items.UpdateItem(item);
+        entries.GetAll().Single().Request.Should().Be("보완한 점검");
+        item.IsUniversity = true;
+        items.UpdateItems([item]);
+        entries.GetAll().Should().BeEmpty();
+        item.IsUniversity = false;
+        items.UpdateItems([item]);
+        entries.GetAll().Single().Action.Should().Be("추가 조치");
+        item.Text = "대학원 활동일지";
+        items.UpdateItem(item);
+        entries.GetAll().Should().BeEmpty();
+    }
+
 }

@@ -44,6 +44,9 @@ public sealed class ChecklistItem
     public DateTimeOffset? DoneAt { get; set; }
     public int? ClientId { get; set; }
     public bool IsManual { get; set; }
+    public string? WorkStartTime { get; set; }
+    public string? WorkEndTime { get; set; }
+    public bool IsUniversity { get; set; }
     public int SortOrder { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

@@ -34,6 +34,9 @@ public partial class MainViewModel : ObservableObject
     private int _editorLoadGeneration;
     private int _searchGeneration;
     private bool _suppressSelectedNodeLoad;
+    private bool _restoringChecklistNavigation;
+    private SidebarNodeViewModel? _checklistEditorNode;
+    private NoteListItemViewModel? _checklistEditorSelection;
 
     public ObservableCollection<SidebarNodeViewModel> SidebarNodes { get; } = new();   // 사용자 그룹 + (미분류)
     public ObservableCollection<SidebarNodeViewModel> SystemNodes { get; } = new();    // #5 시스템 그룹(하단 고정)
@@ -308,8 +311,41 @@ public partial class MainViewModel : ObservableObject
         return null;
     }
 
+    partial void OnCurrentEditorChanged(object? value)
+    {
+        if (value is not ChecklistViewModel) return;
+        _checklistEditorNode = SelectedNode;
+        _checklistEditorSelection = SelectedNote;
+    }
+
+    // Invalid time drafts deliberately remain dirty after FlushSaves. Navigation must
+    // keep that editor alive until the user corrects the range.
+    private bool BlockInvalidChecklistNavigation()
+    {
+        if (CurrentEditor is not ChecklistViewModel checklist
+            || !checklist.Items.Any(item => item.IsDirty && !item.HasValidWorkTime)) return false;
+        checklist.RestoreLogDateAfterBlockedNavigation();
+        _editorLoadGeneration++;
+        _notesLoadGeneration++;
+        _restoringChecklistNavigation = true;
+        try
+        {
+            SelectedNode = _checklistEditorNode;
+            if (_currentEditorNoteId is int id && Notes.All(note => note.Id != id))
+            {
+                Notes.Clear();
+                foreach (var note in ReadNoteList(_checklistEditorNode?.GroupId)) Notes.Add(note);
+            }
+            SelectedNote = Notes.FirstOrDefault(note => note.Id == _currentEditorNoteId)
+                ?? _checklistEditorSelection;
+        }
+        finally { _restoringChecklistNavigation = false; }
+        return true;
+    }
+
     partial void OnSelectedNodeChanged(SidebarNodeViewModel? value)
     {
+        if (_restoringChecklistNavigation || BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.SelectGroup", value is null
             ? "none"
             : $"kind={value.Kind} group_id={value.GroupId?.ToString() ?? "null"}");
@@ -326,6 +362,14 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedNoteChanged(NoteListItemViewModel? value)
     {
+        if (_restoringChecklistNavigation) return;
+        if (value is not null && value.Id == _currentEditorNoteId)
+        {
+            _checklistEditorSelection = value;
+            _checklistEditorNode = SelectedNode;
+            return;
+        }
+        if (BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.SelectNote", value is null ? "none" : $"note_id={value.Id}");
         if (value is null)
         {
@@ -334,17 +378,16 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // 이미 우측에 호스팅 중인 노트로의 (프로그램적) 재선택은 에디터를 다시 만들지 않는다.
-        // materialize 직후 목록 강조 동기화 및 이미 열린 노트로의 navigate에서 포커스/상태 보존.
-        if (value.Id == _currentEditorNoteId) return;
-
         if (CanUseAsyncUi()) _ = OpenSelectedNoteAsync(value);
         else OpenSelectedNote(value);
     }
 
     private void OpenSelectedNote(NoteListItemViewModel value)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         _editorLoadGeneration++;
+        (CurrentEditor as ChecklistViewModel)?.FlushSaves();
+        if (BlockInvalidChecklistNavigation()) return;
 
         var note = _noteRepo.Get(value.Id);
         if (note is null) return;
@@ -355,6 +398,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task OpenSelectedNoteAsync(NoteListItemViewModel value)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         using var perf = AppLog.Measure("OpenNote");
         var generation = ++_editorLoadGeneration;
         var previousChecklist = CurrentEditor as ChecklistViewModel;
@@ -366,6 +410,7 @@ public partial class MainViewModel : ObservableObject
                 using var flushChecklist = AppLog.Measure("OpenNote.FlushChecklist", 100);
                 await previousChecklist.FlushSavesAsync();
             }
+            if (BlockInvalidChecklistNavigation()) return;
             var note = await Task.Run(() =>
             {
                 using (AppLog.Measure("OpenNote.FlushAutosave", 100))
@@ -374,11 +419,13 @@ public partial class MainViewModel : ObservableObject
                     return _noteRepo.Get(value.Id);
             });
             if (generation != _editorLoadGeneration || SelectedNote?.Id != value.Id || note is null) return;
+            if (BlockInvalidChecklistNavigation()) return;
 
             object? editor;
             using (AppLog.Measure("OpenNote.BuildEditor", 100))
                 editor = await BuildEditorForAsync(note);
             if (generation != _editorLoadGeneration || SelectedNote?.Id != value.Id) return;
+            if (BlockInvalidChecklistNavigation()) return;
             CurrentNoteType = note.Type;
             _currentEditorNoteId = note.Id;
             CurrentEditor = editor;
@@ -471,6 +518,7 @@ public partial class MainViewModel : ObservableObject
 
     public void LoadNotes()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         _notesLoadGeneration++;
         Notes.Clear();
         if (SelectedNode is null) return;
@@ -497,6 +545,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadNotesAsync(SidebarNodeViewModel? node)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         using var perf = AppLog.Measure("LoadNotes");
         var generation = ++_notesLoadGeneration;
         Notes.Clear();
@@ -591,6 +640,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void NewPlainNote()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         IsUndoAvailable = false;
         var now = _time.GetUtcNow();
         var note = new Note
@@ -611,6 +661,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task NewPlainNoteWithLoadingAsync()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.NewPlainNote", $"group_id={SelectedNode?.GroupId?.ToString() ?? "null"}");
         IsUndoAvailable = false;
         BeginBusy("새 메모를 만드는 중…");
@@ -648,6 +699,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void NewChecklist()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         IsUndoAvailable = false;
         var today = DateOnly.FromDateTime(_time.GetUtcNow().LocalDateTime.Date);
 
@@ -672,6 +724,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task NewChecklistWithLoadingAsync()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.NewChecklist");
         IsUndoAvailable = false;
         BeginBusy("오늘의 업무일지를 불러오는 중…");
@@ -712,6 +765,7 @@ public partial class MainViewModel : ObservableObject
     // 사이드바 노드 선택 → 목록 재로드 → 해당 노트 선택(에디터 호스팅 트리거).
     public void NavigateToNote(int noteId, int? groupId)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         var node = (groupId is int gid ? FindNode(SidebarNodes, gid, SidebarNodeKind.Group) : null)
                    ?? SystemNodes.FirstOrDefault(n => n.GroupId == groupId)   // 체크리스트/주간보고는 시스템 그룹 소속
                    ?? SidebarNodes.FirstOrDefault(n => n.Kind == SidebarNodeKind.Unclassified);
@@ -723,6 +777,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task NavigateToNoteAsync(int noteId, int? groupId)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         var node = (groupId is int gid ? FindNode(SidebarNodes, gid, SidebarNodeKind.Group) : null)
                    ?? SystemNodes.FirstOrDefault(n => n.GroupId == groupId)
                    ?? SidebarNodes.FirstOrDefault(n => n.Kind == SidebarNodeKind.Unclassified);
@@ -741,6 +796,7 @@ public partial class MainViewModel : ObservableObject
     // 날짜 선택/이동의 단일 진입점: 보류 저장 확정 → 조회 → 이동(또는 draft).
     public void OpenChecklistForDate(DateOnly date)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         (CurrentEditor as ChecklistViewModel)?.FlushSaves();   // 이전 날짜 dirty 항목 확정(유실 방지)
 
         var found = _noteRepo.FindChecklistForDate(date);
@@ -751,6 +807,7 @@ public partial class MainViewModel : ObservableObject
 
     private async void OpenChecklistForDateWithLoading(DateOnly date)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.NavigateChecklistDate", $"date={date:yyyy-MM-dd}");
         using var perf = AppLog.Measure("Checklist.NavigateDate");
         var checklist = CurrentEditor as ChecklistViewModel;
@@ -758,7 +815,9 @@ public partial class MainViewModel : ObservableObject
         try
         {
             if (checklist is not null) await checklist.FlushSavesAsync();
+            if (BlockInvalidChecklistNavigation()) return;
             var found = await Task.Run(() => _noteRepo.FindChecklistForDate(date));
+            if (BlockInvalidChecklistNavigation()) return;
             if (found is not null) await NavigateToNoteAsync(found.Id, found.GroupId);
             else await LoadChecklistDraftAsync(date);
         }
@@ -775,6 +834,7 @@ public partial class MainViewModel : ObservableObject
     // 노트가 없는 날짜: 생성하지 않고 빈 draft 에디터를 호스팅(첫 항목에서 실 노트 생성).
     private void LoadChecklistDraft(DateOnly date)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         SelectedNote = null;                       // 이전 선택/에디터 정리(OnSelectedNoteChanged(null))
         var draft = _checklistEditorFactory();
         if (CanUseAsyncUi()) draft.NavigateToDateRequested += OpenChecklistForDateWithLoading;
@@ -789,6 +849,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadChecklistDraftAsync(DateOnly date)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         SelectedNote = null;
         var draft = _checklistEditorFactory();
         draft.NavigateToDateRequested += OpenChecklistForDateWithLoading;
@@ -842,6 +903,8 @@ public partial class MainViewModel : ObservableObject
     private void DeleteNote(NoteListItemViewModel? item)
     {
         if (item is null) return;
+        if ((_currentEditorNoteId == item.Id || SelectedNote?.Id == item.Id)
+            && BlockInvalidChecklistNavigation()) return;
 
         // 우측에 열려 있는 노트(선택 경로 또는 툴바 주간보고 경로 포함)를 삭제하면 에디터를 비운다(#4·#6).
         if (_currentEditorNoteId == item.Id || _current?.Id == item.Id || SelectedNote?.Id == item.Id)
@@ -871,6 +934,8 @@ public partial class MainViewModel : ObservableObject
     private async Task DeleteNoteWithLoadingAsync(NoteListItemViewModel? item)
     {
         if (item is null) return;
+        if ((_currentEditorNoteId == item.Id || SelectedNote?.Id == item.Id)
+            && BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.DeleteNote", $"note_id={item.Id}");
         using var perf = AppLog.Measure("DeleteNote");
         var wasOpen = _currentEditorNoteId == item.Id || _current?.Id == item.Id || SelectedNote?.Id == item.Id;
@@ -880,6 +945,7 @@ public partial class MainViewModel : ObservableObject
         try
         {
             if (checklist is not null) await checklist.FlushSavesAsync();
+            if (wasOpen && BlockInvalidChecklistNavigation()) return;
             await Task.Run(() =>
             {
                 if (wasOpen)
@@ -962,6 +1028,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void OpenWorkEntries()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         (CurrentEditor as ChecklistViewModel)?.FlushSaves();
         _autosave.FlushAll();
         if (_workEntriesFactory is null) return;
@@ -977,6 +1044,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void OpenWeeklyReport()
     {
+        if (BlockInvalidChecklistNavigation()) return;
+        (CurrentEditor as ChecklistViewModel)?.FlushSaves();
         IsUndoAvailable = false;
         var weekly = _weeklyReportEditorFactory();   // 기본 = 오늘이 포함된 주(M4 생성자)
         weekly.GenerateCommand.Execute(null);        // 멱등 로드/생성(필요 시 새 주간보고 노트 생성)
@@ -999,14 +1068,18 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadWeeklyReportAsync()
     {
+        if (BlockInvalidChecklistNavigation()) return;
         AppLog.Action("UI.OpenWeeklyReport");
         using var perf = AppLog.Measure("LoadWeeklyReport");
         IsUndoAvailable = false;
         BeginBusy("주간보고를 생성하는 중…");
         try
         {
+            if (CurrentEditor is ChecklistViewModel checklist) await checklist.FlushSavesAsync();
+            if (BlockInvalidChecklistNavigation()) return;
             var weekly = _weeklyReportEditorFactory();
             await weekly.GenerateInBackgroundCommand.ExecuteAsync(null);
+            if (BlockInvalidChecklistNavigation()) return;
 
             if (weekly.CurrentNoteId is int id)
             {
@@ -1015,6 +1088,7 @@ public partial class MainViewModel : ObservableObject
                 if (node is not null) SelectedNode = node;
             }
 
+            if (BlockInvalidChecklistNavigation()) return;
             CurrentNoteType = NoteType.WeeklyReport;
             CurrentEditor = weekly;
             _currentEditorNoteId = weekly.CurrentNoteId;
@@ -1112,6 +1186,7 @@ public partial class MainViewModel : ObservableObject
 
     public void OpenNote(int noteId)
     {
+        if (BlockInvalidChecklistNavigation()) return;
         _autosave.FlushAll();                       // 조회 실패여도 이전 노트 저장은 확정
         var note = _noteRepo.Get(noteId);
         if (note is null) return;

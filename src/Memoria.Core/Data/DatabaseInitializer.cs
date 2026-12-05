@@ -1,10 +1,12 @@
 using Dapper;
+using Memoria.Core.Models;
+using Memoria.Core.Reporting;
 
 namespace Memoria.Core.Data;
 
 public sealed class DatabaseInitializer : IDatabaseInitializer
 {
-    private const long TargetVersion = 8;
+    private const long TargetVersion = 9;
     private readonly SqliteConnectionFactory _factory;
 
     public DatabaseInitializer(SqliteConnectionFactory factory) => _factory = factory;
@@ -29,6 +31,7 @@ public sealed class DatabaseInitializer : IDatabaseInitializer
             if (current < 6) ApplyV6(conn);
             if (current < 7) ApplyV7(conn);
             if (current < 8) ApplyV8(conn);
+            if (current < 9) ApplyV9(conn);
         }
     }
 
@@ -183,6 +186,57 @@ WHERE EXISTS (
 );
 INSERT INTO _migrations(version, applied_at) VALUES(8, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 PRAGMA user_version = 8;", transaction: tx);
+        tx.Commit();
+    }
+
+    private static void ApplyV9(Microsoft.Data.Sqlite.SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+        // Some upgrade fixtures omit checklist_items; real schemas always have it.
+        if (conn.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'checklist_items';",
+            transaction: tx) == 1)
+        {
+            var columns = conn.Query<string>("SELECT name FROM pragma_table_info('checklist_items');", transaction: tx)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!columns.Contains("work_start_time"))
+                conn.Execute("ALTER TABLE checklist_items ADD COLUMN work_start_time TEXT NULL;", transaction: tx);
+            if (!columns.Contains("work_end_time"))
+                conn.Execute("ALTER TABLE checklist_items ADD COLUMN work_end_time TEXT NULL;", transaction: tx);
+            if (!columns.Contains("is_university"))
+                conn.Execute("ALTER TABLE checklist_items ADD COLUMN is_university INTEGER NOT NULL DEFAULT 0;", transaction: tx);
+
+            var items = conn.Query<ChecklistItem>("""
+                SELECT id AS Id, text AS Text, work_start_time AS WorkStartTime,
+                       work_end_time AS WorkEndTime, is_university AS IsUniversity
+                FROM checklist_items;
+                """, transaction: tx).ToList();
+            foreach (var item in items)
+            {
+                var text = WorkLogMetadata.StripTimeAnnotations(item.Text);
+                var university = item.IsUniversity || WorkLogMetadata.IsUniversityText(item.Text);
+                var start = item.WorkStartTime;
+                var end = item.WorkEndTime;
+                if (string.IsNullOrEmpty(start) && string.IsNullOrEmpty(end)
+                    && WorkLogMetadata.TryGetTimeRange(item.Text, out var legacyStart, out var legacyEnd))
+                {
+                    start = legacyStart;
+                    end = legacyEnd;
+                }
+                if (text == item.Text && university == item.IsUniversity
+                    && start == item.WorkStartTime && end == item.WorkEndTime) continue;
+                // Keep completion, client assignment, identity and all timestamps intact.
+                conn.Execute("""
+                    UPDATE checklist_items SET text = @Text, work_start_time = @Start,
+                        work_end_time = @End, is_university = @University WHERE id = @Id;
+                    """, new { item.Id, Text = text, Start = start, End = end, University = university }, tx);
+            }
+        }
+        conn.Execute("""
+            INSERT OR IGNORE INTO _migrations(version, applied_at)
+                VALUES(9, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+            PRAGMA user_version = 9;
+            """, transaction: tx);
         tx.Commit();
     }
 

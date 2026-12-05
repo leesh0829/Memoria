@@ -75,4 +75,71 @@ public class ChecklistRepositoryTests
 
         sut.GetByNote(noteId).Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("single")]
+    [InlineData("batch")]
+    public void WorkMetadata_RoundTripsThroughFullUpdatePaths_WithoutChangingText(string update)
+    {
+        using var db = new TestDb();
+        var noteId = NewNote(db.Factory);
+        var repository = new ChecklistRepository(db.Factory);
+        var item = new ChecklistItem
+        {
+            NoteId = noteId, Kind = ItemKind.Task, Text = "[담당자] 본문", ClientId = 1,
+            WorkStartTime = "10:30", WorkEndTime = "11:00", IsUniversity = true,
+        };
+        repository.AddItem(item);
+        var loaded = repository.GetByNotes([noteId]).Single();
+        loaded.WorkStartTime.Should().Be("10:30");
+        loaded.WorkEndTime.Should().Be("11:00");
+        loaded.IsUniversity.Should().BeTrue();
+        loaded.WorkStartTime = null;
+        loaded.WorkEndTime = "";
+        loaded.IsUniversity = false;
+        if (update == "single") repository.UpdateItem(loaded);
+        else repository.UpdateItems([loaded]);
+        var changed = repository.GetByNote(noteId).Single();
+        changed.WorkStartTime.Should().BeNull();
+        changed.WorkEndTime.Should().BeNullOrEmpty();
+        changed.IsUniversity.Should().BeFalse();
+        changed.Text.Should().Be("[담당자] 본문");
+        changed.ClientId.Should().Be(1);
+    }
+
+    [Fact]
+    public void UpdateItemMetadata_PreservesStoredWorkMetadataDespiteInvalidDraftTimesAndScope()
+    {
+        using var db = new TestDb();
+        var noteId = NewNote(db.Factory);
+        var repository = new ChecklistRepository(db.Factory);
+        repository.AddItem(new ChecklistItem
+        {
+            NoteId = noteId, Kind = ItemKind.Task, Text = "저장된 본문", ClientId = 1,
+            WorkStartTime = "10:30", WorkEndTime = "11:00", IsUniversity = true,
+        });
+        var draft = repository.GetByNote(noteId).Single();
+        draft.WorkStartTime = "invalid";
+        draft.WorkEndTime = "09:00";
+        draft.IsUniversity = false;
+        draft.Text = "아직 저장하지 않은 본문";
+        draft.Done = true;
+        draft.DoneAt = DateTimeOffset.UtcNow;
+        draft.ClientId = 2;
+        draft.IsManual = true;
+        draft.SortOrder = 3;
+        repository.UpdateItemMetadata(draft);
+
+        var stored = repository.GetByNote(noteId).Single();
+        stored.WorkStartTime.Should().Be("10:30");
+        stored.WorkEndTime.Should().Be("11:00");
+        stored.IsUniversity.Should().BeTrue();
+        stored.Text.Should().Be("저장된 본문");
+        stored.Done.Should().BeTrue();
+        stored.DoneAt.Should().Be(draft.DoneAt);
+        stored.ClientId.Should().Be(2);
+        stored.IsManual.Should().BeTrue();
+        stored.SortOrder.Should().Be(3);
+    }
+
 }

@@ -29,10 +29,13 @@ public partial class ChecklistViewModel : ObservableObject
     private readonly IClipboardService _clipboard;
 
     private Note? _note;
+    private DateOnly _loadedLogDate;
     private bool _loading;
     private bool _updatingClients;
     private readonly SemaphoreSlim _persistenceGate = new(1, 1);
     private readonly SemaphoreSlim _flushGate = new(1, 1);
+    private readonly System.Collections.Generic.HashSet<ChecklistItemViewModel> _observedItems = new();
+    private const string InvalidWorkTimeMessage = "작업시간이 올바르지 않은 항목은 저장하지 않았습니다. HH:mm 형식과 시간 순서를 확인해 주세요. 입력 내용은 유지됩니다.";
 
     public ObservableCollection<ChecklistItemViewModel> Items { get; } = new();
     public ObservableCollection<Client> AvailableClients { get; } = new();
@@ -75,6 +78,7 @@ public partial class ChecklistViewModel : ObservableObject
     public ICollectionView TasksView { get; }
     public ICollectionView IssuesView { get; }
     public ICollectionView HandoffsView { get; }
+    public ICollectionView UniversityView { get; }
 
     [ObservableProperty]
     private DateOnly _logDate;
@@ -122,11 +126,35 @@ public partial class ChecklistViewModel : ObservableObject
         _clipboard = clipboard;
 
         TasksView = new ListCollectionView(Items)
-            { Filter = o => o is ChecklistItemViewModel { IsTask: true } };
+            { Filter = o => o is ChecklistItemViewModel { IsTask: true, IsUniversity: false } };
         IssuesView = new ListCollectionView(Items)
-            { Filter = o => o is ChecklistItemViewModel { IsIssue: true } };
+            { Filter = o => o is ChecklistItemViewModel { IsIssue: true, IsUniversity: false } };
         HandoffsView = new ListCollectionView(Items)
-            { Filter = o => o is ChecklistItemViewModel { IsHandoff: true } };
+            { Filter = o => o is ChecklistItemViewModel { IsHandoff: true, IsUniversity: false } };
+        UniversityView = new ListCollectionView(Items)
+            { Filter = o => o is ChecklistItemViewModel { IsUniversity: true } };
+        Items.CollectionChanged += (_, _) =>
+        {
+            foreach (var item in _observedItems.Where(i => !Items.Contains(i)).ToList())
+            {
+                item.PropertyChanged -= OnItemMetadataChanged;
+                _observedItems.Remove(item);
+            }
+            foreach (var item in Items.Where(i => !_observedItems.Contains(i)))
+            {
+                item.PropertyChanged += OnItemMetadataChanged;
+                _observedItems.Add(item);
+            }
+        };
+    }
+
+    private void OnItemMetadataChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ChecklistItemViewModel.IsUniversity)) return;
+        TasksView.Refresh();
+        IssuesView.Refresh();
+        HandoffsView.Refresh();
+        UniversityView.Refresh();
     }
 
     public void Load(Note note)
@@ -153,6 +181,7 @@ public partial class ChecklistViewModel : ObservableObject
         {
             _note = note;
             LogDate = note.LogDate ?? DateOnly.FromDateTime(DateTime.Today);  // _loading 가드로 OnLogDateChanged 재영속화 방지
+            _loadedLogDate = LogDate;
 
             ApplyClients(snapshot.Clients);
 
@@ -187,6 +216,7 @@ public partial class ChecklistViewModel : ObservableObject
         {
             _note = null;
             LogDate = date;                       // _loading 가드로 이벤트 억제
+            _loadedLogDate = date;
             ApplyClients(clients);
             Items.Clear();
         }
@@ -195,9 +225,19 @@ public partial class ChecklistViewModel : ObservableObject
 
     public void AddTask() => AddItem(ItemKind.Task);
 
+    public void RestoreLogDateAfterBlockedNavigation()
+    {
+        _loading = true;
+        try { LogDate = _note?.LogDate ?? _loadedLogDate; }
+        finally { _loading = false; }
+        OperationError = InvalidWorkTimeMessage;
+    }
+
     public void AddIssue() => AddItem(ItemKind.Issue);
 
     public void AddHandoff() => AddItem(ItemKind.Handoff);
+
+    public void AddUniversityTask() => AddItem(ItemKind.Task, isUniversity: true);
 
     [RelayCommand]
     private Task AddTaskAsync() => AddItemAsync(ItemKind.Task);
@@ -207,6 +247,9 @@ public partial class ChecklistViewModel : ObservableObject
 
     [RelayCommand]
     private Task AddHandoffAsync() => AddItemAsync(ItemKind.Handoff);
+
+    [RelayCommand]
+    private Task AddUniversityTaskAsync() => AddItemAsync(ItemKind.Task, isUniversity: true);
 
     // ---- Read(양식 출력) 탭 ----
 
@@ -223,9 +266,9 @@ public partial class ChecklistViewModel : ObservableObject
                 ? await Task.Run(() => _clients.GetAll())
                 : _clients.GetAll();
             var clientNames = clients.ToDictionary(c => c.Id, c => c.Name);
-            var tasks = Items.Where(i => i.IsTask).Select(i => (i.Text, i.ClientId)).ToList();
-            var issues = Items.Where(i => i.IsIssue).Select(i => i.Text).ToList();
-            var handoffs = Items.Where(i => i.IsHandoff).Select(i => (i.Text, i.ClientId)).ToList();
+            var tasks = Items.Where(i => i.IsTask && !i.IsUniversity).Select(i => (i.Text, i.ClientId)).ToList();
+            var issues = Items.Where(i => i.IsIssue && !i.IsUniversity).Select(i => i.Text).ToList();
+            var handoffs = Items.Where(i => i.IsHandoff && !i.IsUniversity).Select(i => (i.Text, i.ClientId)).ToList();
             TaskOutput = DailyLogRenderer.RenderTasks(tasks, clientNames);
             IssueOutput = DailyLogRenderer.RenderIssues(issues);
             HandoffOutput = DailyLogRenderer.RenderTasks(handoffs, clientNames);
@@ -242,7 +285,7 @@ public partial class ChecklistViewModel : ObservableObject
     [RelayCommand]
     private void CopyHandoffOutput() => _clipboard.SetText(HandoffOutput ?? "");
 
-    private ChecklistItemViewModel AddItem(ItemKind kind)
+    private ChecklistItemViewModel AddItem(ItemKind kind, bool isUniversity = false)
     {
         if (_note is null)   // draft → 실 노트 생성 후 진행
         {
@@ -254,6 +297,7 @@ public partial class ChecklistViewModel : ObservableObject
         {
             NoteId = _note!.Id,
             Kind = kind,
+            IsUniversity = isUniversity,
             Text = "",
             Done = false,
             DoneAt = null,
@@ -271,7 +315,7 @@ public partial class ChecklistViewModel : ObservableObject
         return vm;
     }
 
-    private async Task AddItemAsync(ItemKind kind)
+    private async Task AddItemAsync(ItemKind kind, bool isUniversity = false)
     {
         AppLog.Action("UI.ChecklistAdd", $"kind={kind} note_id={_note?.Id.ToString() ?? "draft"} item_count={Items.Count}");
         var currentNote = _note;
@@ -289,6 +333,7 @@ public partial class ChecklistViewModel : ObservableObject
                 {
                     NoteId = note.Id,
                     Kind = kind,
+                    IsUniversity = isUniversity,
                     Text = "",
                     Done = false,
                     DoneAt = null,
@@ -391,7 +436,9 @@ public partial class ChecklistViewModel : ObservableObject
     /// ApplyAutoTag는 할 일/후임 작업 중 !IsManual일 때 ClientId를 재계산한다(이슈/수동 항목 보존).
     public void FlushSaves()
     {
-        var dirty = Items.Where(i => i.IsDirty).ToList();
+        var invalidTime = Items.Any(i => i.IsDirty && !i.HasValidWorkTime);
+        OperationError = invalidTime ? InvalidWorkTimeMessage : "";
+        var dirty = Items.Where(i => i.IsDirty && i.HasValidWorkTime).ToList();
         if (dirty.Count == 0) return;
 
         var updates = new List<ChecklistItem>(dirty.Count);
@@ -401,9 +448,9 @@ public partial class ChecklistViewModel : ObservableObject
             item.ClientId = tagged.ClientId;
             item.UpdatedAt = DateTimeOffset.UtcNow;
             updates.Add(item.ToModel());
-            item.IsDirty = false;
         }
         _checklist.UpdateItems(updates);
+        foreach (var item in dirty) item.IsDirty = false;
         TouchNote();
     }
 
@@ -421,8 +468,10 @@ public partial class ChecklistViewModel : ObservableObject
             }
         try
         {
+            var invalidTime = Items.Any(i => i.IsDirty && !i.HasValidWorkTime);
+            OperationError = invalidTime ? InvalidWorkTimeMessage : "";
             var pending = Items
-                .Where(i => i.IsDirty)
+                .Where(i => i.IsDirty && i.HasValidWorkTime)
                 .Select(i => new PendingChecklistSave(i, i.ToModel()))
                 .ToList();
             if (pending.Count == 0) return;
@@ -444,13 +493,17 @@ public partial class ChecklistViewModel : ObservableObject
 
                 foreach (var entry in pending)
                 {
-                    if (!string.Equals(entry.ViewModel.Text, entry.Model.Text, StringComparison.Ordinal)) continue;
+                    var live = entry.ViewModel.ToModel();
+                    if (!string.Equals(live.Text, entry.Model.Text, StringComparison.Ordinal)
+                        || !string.Equals(live.WorkStartTime, entry.Model.WorkStartTime, StringComparison.Ordinal)
+                        || !string.Equals(live.WorkEndTime, entry.Model.WorkEndTime, StringComparison.Ordinal)
+                        || live.IsUniversity != entry.Model.IsUniversity) continue;
                     entry.ViewModel.ClientId = entry.Model.ClientId;
                     entry.ViewModel.UpdatedAt = entry.Model.UpdatedAt;
                     entry.ViewModel.IsDirty = false;
                 }
                 if (note is not null) note.UpdatedAt = now;
-                OperationError = "";
+                OperationError = Items.Any(i => i.IsDirty && !i.HasValidWorkTime) ? InvalidWorkTimeMessage : "";
             }
             catch (Exception ex)
             {

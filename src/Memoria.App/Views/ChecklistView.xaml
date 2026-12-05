@@ -13,6 +13,11 @@
         <!-- 항목 한 줄 템플릿(세 섹션 공유). 명령은 AncestorType=ItemsControl → ChecklistViewModel 위임. -->
         <DataTemplate x:Key="ChecklistItemTemplate" DataType="{x:Type vm:ChecklistItemViewModel}">
             <Grid Margin="0,3">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -71,6 +76,23 @@
                 <Button Grid.Column="3" Content="🗑" Margin="8,0,0,0" Padding="6,2"
                         Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                         CommandParameter="{Binding}"/>
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                            Orientation="Horizontal" Margin="0,4,0,0">
+                    <TextBlock Text="시간(캘린더용)" VerticalAlignment="Center" Margin="0,0,6,0"
+                               Foreground="{DynamicResource Brush.SecondaryForeground}"/>
+                    <TextBox Width="60" Text="{Binding WorkStartTime, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="시작 HH:mm · Read/주간보고에는 포함되지 않습니다."/>
+                    <TextBlock Text=" ~ " VerticalAlignment="Center"/>
+                    <TextBox Width="60" Text="{Binding WorkEndTime, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="종료 HH:mm · 비워두면 시간 미확인"/>
+                    <CheckBox Content="대학교" IsChecked="{Binding IsUniversity, Mode=TwoWay}"
+                              Checked="OnWorkMetadataChanged" Unchecked="OnWorkMetadataChanged"
+                              VerticalAlignment="Center" Margin="12,0,0,0"
+                              ToolTip="대학교 관련 일정 · 회사 Read/주간보고 제외"/>
+                </StackPanel>
+                <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
+                           Text="{Binding WorkTimeError}" Foreground="#D32F2F"
+                           TextWrapping="Wrap" FontSize="11"/>
             </Grid>
         </DataTemplate>
     </UserControl.Resources>
@@ -144,6 +166,18 @@
                            Foreground="{DynamicResource Brush.SecondaryForeground}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                 <Border BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1" Margin="0,0,0,6"/>
                 <ItemsControl ItemsSource="{Binding HandoffsView}"
+                              ItemTemplate="{StaticResource ChecklistItemTemplate}"/>
+
+                <DockPanel Margin="0,18,0,4">
+                    <TextBlock Text="대학교 일정" FontWeight="SemiBold" FontSize="14"
+                               Foreground="{DynamicResource Brush.Foreground}"/>
+                    <Button DockPanel.Dock="Right" HorizontalAlignment="Right"
+                            Content="+ 대학교 일정" Command="{Binding AddUniversityTaskCommand}" Padding="8,2"/>
+                </DockPanel>
+                <TextBlock Text="회사 업무와 분리하여 기록 · Read/주간보고/회사 시트·GitHub 제외"
+                           Foreground="{DynamicResource Brush.SecondaryForeground}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <Border BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1" Margin="0,0,0,6"/>
+                <ItemsControl ItemsSource="{Binding UniversityView}"
                               ItemTemplate="{StaticResource ChecklistItemTemplate}"/>
 
             </StackPanel>

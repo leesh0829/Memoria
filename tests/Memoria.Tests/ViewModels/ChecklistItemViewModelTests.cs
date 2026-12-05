@@ -99,4 +99,42 @@ public class ChecklistItemViewModelTests
         model.ClientId.Should().Be(9);
         model.SortOrder.Should().Be(2);
     }
+
+    [Fact]
+    public void Work_metadata_round_trips_and_edits_mark_dirty()
+    {
+        var model = TaskModel();
+        model.WorkStartTime = "10:30";
+        model.WorkEndTime = "11:00";
+        model.IsUniversity = true;
+        var vm = new ChecklistItemViewModel(model);
+        vm.IsDirty.Should().BeFalse();
+        vm.WorkStartTime.Should().Be("10:30");
+        vm.WorkEndTime.Should().Be("11:00");
+        vm.IsUniversity.Should().BeTrue();
+        vm.WorkStartTime = "09:00";
+        vm.IsDirty.Should().BeTrue();
+        vm.ToModel().WorkStartTime.Should().Be("09:00");
+        vm.ToModel().WorkEndTime.Should().Be("11:00");
+        vm.ToModel().IsUniversity.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("", "", true)]
+    [InlineData("09:00", "10:30", true)]
+    [InlineData("09:00", "", true)]
+    [InlineData("", "10:30", true)]
+    [InlineData("09:", "", false)]
+    [InlineData("25:00", "26:00", false)]
+    [InlineData("11:00", "10:00", false)]
+    [InlineData("10:00", "10:00", false)]
+    public void Work_time_validation_preserves_partial_known_times_but_rejects_invalid_and_reversed_ranges(
+        string start, string end, bool valid)
+    {
+        var vm = new ChecklistItemViewModel(TaskModel());
+        vm.WorkStartTime = start;
+        vm.WorkEndTime = end;
+        vm.HasValidWorkTime.Should().Be(valid);
+        string.IsNullOrEmpty(vm.WorkTimeError).Should().Be(valid);
+    }
 }

@@ -23,7 +23,7 @@ public class DatabaseInitializerTests
             File.Exists(path).Should().BeTrue();
 
             using var conn = factory.Open();
-            conn.ExecuteScalar<long>("PRAGMA user_version;").Should().Be(8);   // v7: SLD 도금 고객사/분류 규칙
+            conn.ExecuteScalar<long>("PRAGMA user_version;").Should().Be(9);   // v9: 별도 시간/대학교 업무 메타데이터
             conn.ExecuteScalar<string>("PRAGMA journal_mode;").Should().Be("wal");
 
             conn.ExecuteScalar<long>("SELECT COUNT(*) FROM clients;").Should().Be(7);

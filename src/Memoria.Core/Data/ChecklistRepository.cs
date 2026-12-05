@@ -8,6 +8,7 @@ public sealed class ChecklistRepository : IChecklistRepository
     private const string SelectColumns =
         "id AS Id, note_id AS NoteId, kind AS Kind, text AS Text, done AS Done, done_at AS DoneAt, " +
         "client_id AS ClientId, is_manual AS IsManual, sort_order AS SortOrder, " +
+        "work_start_time AS WorkStartTime, work_end_time AS WorkEndTime, is_university AS IsUniversity, " +
         "created_at AS CreatedAt, updated_at AS UpdatedAt";
 
     private readonly SqliteConnectionFactory _factory;
@@ -24,9 +25,9 @@ public sealed class ChecklistRepository : IChecklistRepository
             var conn = _factory.Write;
             conn.Execute(
                 "INSERT INTO checklist_items(note_id, kind, text, done, done_at, client_id, is_manual, " +
-                "sort_order, created_at, updated_at) " +
+                "sort_order, work_start_time, work_end_time, is_university, created_at, updated_at) " +
                 "VALUES(@NoteId, @Kind, @Text, @Done, @DoneAt, @ClientId, @IsManual, " +
-                "@SortOrder, @CreatedAt, @UpdatedAt);", item);
+                "@SortOrder, @WorkStartTime, @WorkEndTime, @IsUniversity, @CreatedAt, @UpdatedAt);", item);
             item.Id = conn.ExecuteScalar<int>("SELECT last_insert_rowid();");
         }
         return item.Id;
@@ -39,6 +40,7 @@ public sealed class ChecklistRepository : IChecklistRepository
             _factory.Write.Execute(
                 "UPDATE checklist_items SET kind = @Kind, text = @Text, done = @Done, done_at = @DoneAt, " +
                 "client_id = @ClientId, is_manual = @IsManual, sort_order = @SortOrder, " +
+                "work_start_time = @WorkStartTime, work_end_time = @WorkEndTime, is_university = @IsUniversity, " +
                 "updated_at = @UpdatedAt WHERE id = @Id;", item);
         }
     }
@@ -53,6 +55,7 @@ public sealed class ChecklistRepository : IChecklistRepository
             conn.Execute(
                 "UPDATE checklist_items SET kind = @Kind, text = @Text, done = @Done, done_at = @DoneAt, " +
                 "client_id = @ClientId, is_manual = @IsManual, sort_order = @SortOrder, " +
+                "work_start_time = @WorkStartTime, work_end_time = @WorkEndTime, is_university = @IsUniversity, " +
                 "updated_at = @UpdatedAt WHERE id = @Id;", items, tx);
             tx.Commit();
         }

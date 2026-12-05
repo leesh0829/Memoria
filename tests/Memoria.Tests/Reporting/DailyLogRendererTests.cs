@@ -139,4 +139,14 @@ public class DailyLogRendererTests
 
         DailyLogRenderer.RenderIssues(issues).Should().Be(expected);
     }
+
+    [Fact]
+    public void DailyRead_StripsTimeRangesFromTasksAndIssues_AndKeepsPeopleBrackets()
+    {
+        DailyLogRenderer.RenderTasks([("[10:30 ~ 11:00] [김대리] 점검", null), ("[13:00 ~ 14:00]", null)], NoClients)
+            .Should().Be("1. [김대리] 점검");
+        DailyLogRenderer.RenderIssues(["[10:30 ~ 11:00] [박대리] 확인", "[13:00 ~ 14:00]"])
+            .Should().Be("1. [박대리] 확인");
+    }
+
 }

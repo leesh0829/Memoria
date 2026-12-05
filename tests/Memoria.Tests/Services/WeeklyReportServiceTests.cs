@@ -225,4 +225,66 @@ public class WeeklyReportServiceTests
         svc.Render(format, result.Data, options).Should().Contain("- 진행 중 (10/23~)");
     }
 
+    [Theory]
+    [InlineData(ReportFormatKind.A)]
+    [InlineData(ReportFormatKind.B)]
+    [InlineData(ReportFormatKind.C)]
+    [InlineData(ReportFormatKind.D)]
+    public void BuildRange_ExcludesUniversity_StripsTimesBeforeClassificationAndDeduplication(ReportFormatKind format)
+    {
+        using var db = new TestDb();
+        var (service, notes, items, clients) = Build(db);
+        var day = new DateOnly(2026, 11, 20);
+        var noteId = notes.Create(new Note { Type = NoteType.Checklist, LogDate = day });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "[10:30 ~ 11:00] SLD 점검", WorkStartTime = "10:30", WorkEndTime = "11:00" });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "[13:00 ~ 14:00] SLD 점검" });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "별도 과제", IsUniversity = true });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Kind = ItemKind.Issue, Text = "과제 이슈", IsUniversity = true });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Kind = ItemKind.Issue, Text = "[10:30 ~ 11:00] MTP 오류" });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "[10:30 ~ 11:00]" });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "회사 교육 실습 회의" });
+        var options = new ReportRenderOptions { Clients = clients.GetAll(true), WeekStart = day, WeekEnd = day };
+        var result = service.BuildRange(day, day, options);
+        result.Data.Tasks.Should().HaveCount(2).And.Contain(t => t.Text == "SLD 점검" && t.ClientId != null);
+        result.Data.Issues.Should().ContainSingle(i => i.Text == "MTP 오류" && i.ClientId != null);
+        result.UnclassifiedTaskCount.Should().Be(1);
+        service.Render(format, result.Data, options).Should().NotContain("10:30").And.NotContain("13:00")
+            .And.NotContain("별도 과제").And.NotContain("과제 이슈");
+    }
+
+    [Fact]
+    public void BuildFromTexts_StripsTimesAndExcludesUniversityForBothSections()
+    {
+        using var db = new TestDb();
+        var (service, _, _, _) = Build(db);
+        var day = new DateOnly(2026, 11, 20);
+        var result = service.BuildFromTexts(
+            ["[10:30 ~ 11:00] SLD 점검", "SLD 점검", "대학교 활동일지", "OJT 정리", "회사 교육"],
+            ["[10:30 ~ 11:00] MTP 오류", "대학원 수강신청"], day, day, new());
+        result.Data.Tasks.Should().HaveCount(2).And.Contain(t => t.Text == "SLD 점검");
+        result.Data.Issues.Should().ContainSingle(i => i.Text == "MTP 오류");
+        result.UnclassifiedTaskCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void TimeAnnotationCannotAssignAClient_InStoredOrImportedReports()
+    {
+        using var db = new TestDb();
+        var (service, notes, items, clients) = Build(db);
+        var client = clients.GetAll(true).First();
+        clients.ReplaceRules(client.Id, [new ClientRule { Keyword = "10:30", Priority = -100 }]);
+        var day = new DateOnly(2026, 11, 20);
+        var noteId = notes.Create(new Note { Type = NoteType.Checklist, LogDate = day });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Text = "[10:30 ~ 11:00] 업무" });
+        items.AddItem(new ChecklistItem { NoteId = noteId, Kind = ItemKind.Issue, Text = "[10:30 ~ 11:00] 이슈" });
+        var stored = service.BuildRange(day, day, new());
+        var imported = service.BuildFromTexts(["[10:30 ~ 11:00] 업무"], ["[10:30 ~ 11:00] 이슈"], day, day, new());
+        foreach (var result in new[] { stored, imported })
+        {
+            result.Data.Tasks.Single().ClientId.Should().BeNull();
+            result.Data.Issues.Single().ClientId.Should().BeNull();
+            result.UnclassifiedTaskCount.Should().Be(1);
+        }
+    }
+
 }

@@ -51,20 +51,22 @@ public sealed class WeeklyReportService : IWeeklyReportService
         {
             foreach (var item in itemsByNote[note.Id])
             {
-                if (item.Kind == ItemKind.Handoff) continue;
+                if (item.Kind == ItemKind.Handoff || item.IsUniversity) continue;
+                var text = WorkLogMetadata.StripTimeAnnotations(item.Text);
+                if (string.IsNullOrWhiteSpace(text)) continue;
                 int? clientId = item.IsManual
                     ? item.ClientId
-                    : _classifier.Classify(item.Text, rules, enabledIds);
+                    : _classifier.Classify(text, rules, enabledIds);
                 if (item.Kind == ItemKind.Task)
                 {
-                    tasks.Add(new ReportTask(item.Text, clientId, item.Done,
+                    tasks.Add(new ReportTask(text, clientId, item.Done,
                         item.Done ? (item.DoneAt is { } completed
                             ? DateOnly.FromDateTime(completed.LocalDateTime) : note.LogDate) : null,
                         StartedDate: note.LogDate));
                 }
                 else if (item.Kind == ItemKind.Issue)
                 {
-                    issues.Add(new ReportIssue(item.Text, clientId));
+                    issues.Add(new ReportIssue(text, clientId));
                 }
             }
         }
@@ -88,9 +90,16 @@ public sealed class WeeklyReportService : IWeeklyReportService
         var enabledIds = _clients.GetAll(enabledOnly: true).Select(c => c.Id).ToHashSet();
 
         var tasks = taskTexts
+            .Where(t => !WorkLogMetadata.IsUniversityText(t))
+            .Select(WorkLogMetadata.StripTimeAnnotations)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => new ReportTask(t, _classifier.Classify(t, rules, enabledIds), Done: true))
             .ToList();
-        var issues = issueTexts.Select(t => new ReportIssue(t, _classifier.Classify(t, rules, enabledIds))).ToList();
+        var issues = issueTexts
+            .Where(t => !WorkLogMetadata.IsUniversityText(t))
+            .Select(WorkLogMetadata.StripTimeAnnotations)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => new ReportIssue(t, _classifier.Classify(t, rules, enabledIds))).ToList();
 
         tasks = ReportTaskDeduplicator.Merge(tasks).ToList();
         var relevant = options.IncludeDoneOnly ? tasks.Where(t => t.Done) : tasks;

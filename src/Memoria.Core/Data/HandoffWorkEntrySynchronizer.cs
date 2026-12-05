@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Dapper;
 using Memoria.Core.Models;
+using Memoria.Core.Reporting;
 
 namespace Memoria.Core.Data;
 
@@ -29,7 +30,7 @@ internal static class HandoffWorkEntrySynchronizer
             var sources = connection.Query<HandoffSource>("""
                 SELECT i.id AS Id, i.text AS Text, i.done AS Done, i.done_at AS DoneAt,
                        i.created_at AS CreatedAt, n.log_date AS LogDate,
-                       n.deleted_at IS NOT NULL AS IsDeleted, c.name AS ClientName
+                       n.deleted_at IS NOT NULL AS IsDeleted, i.is_university AS IsUniversity, c.name AS ClientName
                 FROM checklist_items i
                 JOIN notes n ON n.id = i.note_id
                 LEFT JOIN clients c ON c.id = i.client_id
@@ -44,7 +45,9 @@ internal static class HandoffWorkEntrySynchronizer
                     + source.CreatedAt.UtcTicks.ToString(CultureInfo.InvariantCulture);
                 sourceIds.Add(id);
                 // 빈 입력 행과 휴지통 항목은 숨기되 보충 정보는 복원할 수 있도록 보관한다.
-                if (source.IsDeleted || string.IsNullOrWhiteSpace(source.Text)) continue;
+                if (source.IsDeleted || source.IsUniversity || WorkLogMetadata.IsUniversityText(source.Text)) continue;
+                var text = WorkLogMetadata.StripTimeAnnotations(source.Text);
+                if (string.IsNullOrWhiteSpace(text)) continue;
                 visibleIds.Add(id);
                 var isNew = !byId.TryGetValue(id, out var entry);
                 entry ??= new WorkEntry { Id = id };
@@ -52,8 +55,10 @@ internal static class HandoffWorkEntrySynchronizer
                 var previous = entry.HandoffSnapshot is { } snapshot
                     ? JsonSerializer.Deserialize<SourceSnapshot>(snapshot) : null;
                 var date = source.LogDate?.ToDateTime(TimeOnly.MinValue);
-                if (previous is null || previous.Text != source.Text)
-                    entry.Request = source.Text;
+                if (previous is null || WorkLogMetadata.StripTimeAnnotations(previous.Text) != text)
+                    entry.Request = text;
+                else
+                    entry.Request = WorkLogMetadata.StripTimeAnnotations(entry.Request);
                 if (previous is null || previous.ClientName != source.ClientName)
                     entry.Clients = string.IsNullOrWhiteSpace(source.ClientName) ? [] : [source.ClientName];
                 if (previous is null || previous.LogDate != source.LogDate)
@@ -70,7 +75,7 @@ internal static class HandoffWorkEntrySynchronizer
                     || (source.DoneAt is null && previous.LogDate != source.LogDate))
                     entry.ProcessingEnd = source.Done ? source.DoneAt?.LocalDateTime.Date ?? date : null;
                 entry.HandoffSnapshot = JsonSerializer.Serialize(new SourceSnapshot(
-                    source.Text, source.ClientName, source.LogDate, source.Done, source.DoneAt));
+                    text, source.ClientName, source.LogDate, source.Done, source.DoneAt));
                 var payload = JsonSerializer.Serialize(entry);
                 if (payload != original)
                     connection.Execute("""
@@ -97,6 +102,7 @@ internal static class HandoffWorkEntrySynchronizer
         public DateTimeOffset CreatedAt { get; set; }
         public DateOnly? LogDate { get; set; }
         public bool IsDeleted { get; set; }
+        public bool IsUniversity { get; set; }
         public string? ClientName { get; set; }
     }
 }

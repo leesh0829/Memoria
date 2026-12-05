@@ -112,4 +112,16 @@ public class WorkEntryTests
         new WorkEntry { Statuses = [status] }.Section.Should().Be(section);
     }
 
+    [Fact]
+    public void Copy_StripsOnlyChecklistDerivedTimeAnnotations_AndExcludesUniversityHandoffs()
+    {
+        var handoff = new WorkEntry { Id = "handoff:1:1", Request = "[10:30 ~ 11:00] [김대리] 점검" };
+        var university = new WorkEntry { Id = "handoff:2:1", Request = "대학원 활동일지" };
+        var ordinary = new WorkEntry { Request = "[10:30 ~ 11:00] 직접 업무", Action = "대학교 납품" };
+        var text = WorkEntryClipboard.Render([handoff, university, ordinary]);
+        text.Should().Contain("[김대리] 점검").And.NotContain("대학원 활동일지");
+        text.Should().Contain("[10:30 ~ 11:00] 직접 업무").And.Contain("대학교 납품");
+        handoff.Request.Should().Be("[10:30 ~ 11:00] [김대리] 점검");
+    }
+
 }

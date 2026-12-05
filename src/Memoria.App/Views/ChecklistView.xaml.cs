@@ -65,6 +65,13 @@ public partial class ChecklistView : UserControl
         _debounce.Start();
     }
 
+    private void OnWorkMetadataChanged(object sender, RoutedEventArgs e)
+    {
+        // 대학교 구분은 TextChanged를 발생시키지 않으므로 별도로 자동 저장한다.
+        _debounce.Stop();
+        _debounce.Start();
+    }
+
     private void OnClientSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (sender is not ComboBox { DataContext: ChecklistItemViewModel item } cb) return;

@@ -11,6 +11,7 @@ namespace Memoria.Tests.Fakes;
 internal sealed class FakeChecklistRepository : IChecklistRepository
 {
     public readonly List<ChecklistItem> Items = new();
+    public Action? AfterUpdateItems { get; set; }
     private int _seq = 100;
 
     public int AddItem(ChecklistItem item)
@@ -29,9 +30,19 @@ internal sealed class FakeChecklistRepository : IChecklistRepository
     public void UpdateItems(IReadOnlyList<ChecklistItem> items)
     {
         foreach (var item in items) UpdateItem(item);
+        AfterUpdateItems?.Invoke();
     }
 
-    public void UpdateItemMetadata(ChecklistItem item) => UpdateItem(item);
+    public void UpdateItemMetadata(ChecklistItem item)
+    {
+        var stored = Items.Single(i => i.Id == item.Id);
+        stored.Done = item.Done;
+        stored.DoneAt = item.DoneAt;
+        stored.ClientId = item.ClientId;
+        stored.IsManual = item.IsManual;
+        stored.SortOrder = item.SortOrder;
+        stored.UpdatedAt = item.UpdatedAt;
+    }
     public void SetSortOrders(IReadOnlyList<ChecklistItem> items)
     {
         foreach (var item in items) UpdateItem(item);
@@ -53,6 +64,7 @@ internal sealed class FakeChecklistRepository : IChecklistRepository
     private static ChecklistItem Clone(ChecklistItem i) => new()
     {
         Id = i.Id, NoteId = i.NoteId, Kind = i.Kind, Text = i.Text, Done = i.Done,
+        WorkStartTime = i.WorkStartTime, WorkEndTime = i.WorkEndTime, IsUniversity = i.IsUniversity,
         DoneAt = i.DoneAt, ClientId = i.ClientId, IsManual = i.IsManual,
         SortOrder = i.SortOrder, CreatedAt = i.CreatedAt, UpdatedAt = i.UpdatedAt,
     };

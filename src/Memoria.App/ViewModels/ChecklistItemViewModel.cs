@@ -1,5 +1,6 @@
 // src/Memoria.App/ViewModels/ChecklistItemViewModel.cs
 using System;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Memoria.Core.Models;
 
@@ -18,6 +19,40 @@ public partial class ChecklistItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string _text;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasValidWorkTime))]
+    [NotifyPropertyChangedFor(nameof(WorkTimeError))]
+    private string _workStartTime;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasValidWorkTime))]
+    [NotifyPropertyChangedFor(nameof(WorkTimeError))]
+    private string _workEndTime;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUnclassified))]
+    private bool _isUniversity;
+
+    public string WorkTimeError
+    {
+        get
+        {
+            var start = WorkStartTime?.Trim() ?? "";
+            var end = WorkEndTime?.Trim() ?? "";
+            if (start.Length == 0 && end.Length == 0) return "";
+            var hasStart = TimeOnly.TryParseExact(start, "HH:mm", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var from);
+            var hasEnd = TimeOnly.TryParseExact(end, "HH:mm", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var until);
+            if ((start.Length > 0 && !hasStart) || (end.Length > 0 && !hasEnd))
+                return "시간을 HH:mm 형식으로 입력해 주세요. 비어 있는 시간은 미확인으로 처리됩니다.";
+            if (!hasStart || !hasEnd) return "";
+            return until > from ? "" : "종료시간은 시작시간 이후여야 합니다.";
+        }
+    }
+
+    public bool HasValidWorkTime => WorkTimeError.Length == 0;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsStruck))]
@@ -42,7 +77,7 @@ public partial class ChecklistItemViewModel : ObservableObject
     public DateTimeOffset UpdatedAt { get; set; }
 
     public bool IsStruck => ShowCheckbox && Done;
-    public bool IsUnclassified => ShowCheckbox && ClientId is null;
+    public bool IsUnclassified => ShowCheckbox && !IsUniversity && ClientId is null;
 
     /// 텍스트가 사용자 입력으로 바뀌었음을 표시(디바운스 FlushSaves 대상).
     public bool IsDirty { get; set; }
@@ -53,6 +88,9 @@ public partial class ChecklistItemViewModel : ObservableObject
         NoteId = model.NoteId;
         Kind = model.Kind;
         _text = model.Text;          // 필드 직접 대입 → OnTextChanged 미발생(생성 시 dirty 아님)
+        _workStartTime = model.WorkStartTime ?? "";
+        _workEndTime = model.WorkEndTime ?? "";
+        _isUniversity = model.IsUniversity;
         _done = model.Done;
         _clientId = model.ClientId;
         DoneAt = model.DoneAt;
@@ -63,6 +101,9 @@ public partial class ChecklistItemViewModel : ObservableObject
     }
 
     partial void OnTextChanged(string value) => IsDirty = true;
+    partial void OnWorkStartTimeChanged(string value) => IsDirty = true;
+    partial void OnWorkEndTimeChanged(string value) => IsDirty = true;
+    partial void OnIsUniversityChanged(bool value) => IsDirty = true;
 
     public ChecklistItem ToModel() => new()
     {
@@ -70,6 +111,9 @@ public partial class ChecklistItemViewModel : ObservableObject
         NoteId = NoteId,
         Kind = Kind,
         Text = Text,
+        WorkStartTime = string.IsNullOrWhiteSpace(WorkStartTime) ? null : WorkStartTime.Trim(),
+        WorkEndTime = string.IsNullOrWhiteSpace(WorkEndTime) ? null : WorkEndTime.Trim(),
+        IsUniversity = IsUniversity,
         Done = Done,
         DoneAt = DoneAt,
         ClientId = ClientId,
