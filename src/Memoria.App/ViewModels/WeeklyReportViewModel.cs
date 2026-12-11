@@ -57,7 +57,7 @@ public partial class WeeklyReportViewModel : ObservableObject
         RememberFormatA(ReportText);
     }
 
-    /// 저장 앵커. 양식 C는 표시 구간이 금~목이라 시작일을 그대로 저장하면 노트를 다시 열 때
+    /// 저장 앵커. 양식 A/C는 표시 구간이 전주 금~금주 금이라 시작일을 그대로 저장하면 노트를 다시 열 때
     /// 구간이 한 주 밀린다. 그래서 A/B/C 모두 '선택 날짜가 속한 주의 월요일'을 키로 쓴다.
     private DateOnly _anchorMonday;
 
@@ -134,11 +134,11 @@ public partial class WeeklyReportViewModel : ObservableObject
         var (monday, friday) = _weekCalculator.GetWorkWeek(SelectedDate);
         _anchorMonday = monday;
 
-        // A/C는 금~목 고정, D는 기존 C의 사용자 지정 기간을 보존한다.
+        // A/C는 전주 금~금주 금(양끝 포함) 고정, D는 기존 C의 사용자 지정 기간을 보존한다.
         var (start, end) = (monday, friday);
         if (SelectedFormat is ReportFormatKind.A or ReportFormatKind.C)
         {
-            (start, end) = _weekCalculator.GetCustomRange(SelectedDate, DayOfWeek.Friday, DayOfWeek.Thursday);
+            (start, end) = _weekCalculator.GetCustomRange(SelectedDate, DayOfWeek.Friday, DayOfWeek.Friday);
         }
         else if (SelectedFormat == ReportFormatKind.D)
         {
@@ -342,7 +342,7 @@ public partial class WeeklyReportViewModel : ObservableObject
     [RelayCommand]
     private async Task GenerateFromSheet()
     {
-        var monday = WeekStart;   // 양식 C면 금~목 구간
+        var monday = WeekStart;   // 양식별로 계산한 집계 구간(A/C: 전주 금~금주 금)
         var friday = WeekEnd;
         var settings = _settings.GetAll();
         var sheetId = Read(settings, SettingsKeys.GoogleSheetId, "");

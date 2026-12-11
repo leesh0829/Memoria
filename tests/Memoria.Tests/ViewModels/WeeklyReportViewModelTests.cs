@@ -44,15 +44,15 @@ public class WeeklyReportViewModelTests
     }
 
     [Fact]
-    public void Default_week_is_previous_friday_to_current_thursday()
+    public void Default_week_is_previous_friday_to_current_friday()
     {
         // 2026-06-24 == 수요일 → 그 주 월 06/22, 금 06/26
         var (vm, _, _, _, _, _, _, _) = CreateSut(new DateTimeOffset(2026, 6, 24, 9, 0, 0, TimeSpan.Zero));
 
         vm.SelectedDate.Should().Be(new DateOnly(2026, 6, 24));
         vm.WeekStart.Should().Be(new DateOnly(2026, 6, 19));
-        vm.WeekEnd.Should().Be(new DateOnly(2026, 6, 25));
-        vm.WeekRangeLabel.Should().Be("06/19 ~ 06/25");
+        vm.WeekEnd.Should().Be(new DateOnly(2026, 6, 26));
+        vm.WeekRangeLabel.Should().Be("06/19 ~ 06/26");
         vm.SelectedFormat.Should().Be(ReportFormatKind.A);
     }
 
@@ -64,8 +64,8 @@ public class WeeklyReportViewModelTests
         vm.SelectedDate = new DateOnly(2026, 1, 1); // 목요일 → 월 2025-12-29, 금 2026-01-02
 
         vm.WeekStart.Should().Be(new DateOnly(2025, 12, 26));
-        vm.WeekEnd.Should().Be(new DateOnly(2026, 1, 1));
-        vm.WeekRangeLabel.Should().Be("12/26 ~ 01/01");
+        vm.WeekEnd.Should().Be(new DateOnly(2026, 1, 2));
+        vm.WeekRangeLabel.Should().Be("12/26 ~ 01/02");
     }
 
     [Fact]
@@ -96,10 +96,10 @@ public class WeeklyReportViewModelTests
         opts.Indent.Should().Be("  ");
         opts.IncludeDoneOnly.Should().BeTrue();
         opts.WeekStart.Should().Be(new DateOnly(2026, 6, 19));
-        opts.WeekEnd.Should().Be(new DateOnly(2026, 6, 25));
+        opts.WeekEnd.Should().Be(new DateOnly(2026, 6, 26));
         opts.Clients.Select(c => c.Name).Should().Equal("SLD"); // enabledOnly → MTP 제외
         svc.LastRangeStart.Should().Be(new DateOnly(2026, 6, 19));
-        svc.LastRangeEnd.Should().Be(new DateOnly(2026, 6, 25));
+        svc.LastRangeEnd.Should().Be(new DateOnly(2026, 6, 26));
     }
 
     [Fact]
@@ -465,7 +465,7 @@ public class WeeklyReportViewModelTests
 
         await vm.GenerateFromSheetCommand.ExecuteAsync(null);
 
-        // 구간 밖 행은 파싱 단계에서 빠진다(양식 A·B의 월~금이 아니라 금~목 기준).
+        // 구간 밖 행은 파싱 단계에서 빠진다(양식 A/C의 금~금과 다른 D의 금~목 기준).
         svc.LastTaskTexts.Should().Equal("자율형공장 라인 셋업", "자율형공장 보고서 작성");
         var opts = svc.LastOptions!;
         opts.WeekStart.Should().Be(new DateOnly(2026, 8, 7));
@@ -527,14 +527,14 @@ public class WeeklyReportViewModelTests
     [Theory]
     [InlineData(ReportFormatKind.A)]
     [InlineData(ReportFormatKind.C)]
-    public void AAndC_AlwaysUseFridayToThursday_IndependentOfLegacyDSettings(ReportFormatKind format)
+    public void AAndC_AlwaysUseFridayToFriday_IndependentOfLegacyDSettings(ReportFormatKind format)
     {
         var (vm, _, _, _, _, settings, _, _) = CreateSut(new DateTimeOffset(2026, 10, 16, 9, 0, 0, TimeSpan.Zero));
         settings.Set(SettingsKeys.FormatCStartDay, nameof(DayOfWeek.Monday));
         settings.Set(SettingsKeys.FormatCEndDay, nameof(DayOfWeek.Friday));
         vm.SelectedFormat = format;
         vm.WeekStart.Should().Be(new DateOnly(2026, 10, 9));
-        vm.WeekEnd.Should().Be(new DateOnly(2026, 10, 15));
+        vm.WeekEnd.Should().Be(new DateOnly(2026, 10, 16));
     }
 
     [Fact]
