@@ -16,6 +16,20 @@ $backup = $null
 $replacementStarted = $false
 $staged = $null
 . (Join-Path $PSScriptRoot 'StateProtocol.ps1')
+# Stream the pinned payload through SHA-256 without optional cmdlet autoloading.
+function Get-DesktopUpdateSha256([string]$Value) {
+  $hash = $null
+  $stream = $null
+  try {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.FileStream]::new($Value, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $digest = $hash.ComputeHash($stream)
+    return [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+  } finally {
+    try { if ($stream) { $stream.Dispose() } }
+    finally { if ($hash) { $hash.Dispose() } }
+  }
+}
 function Read-State([string]$name) { return Read-ProtocolState $SessionDirectory $name }
 function Write-State([string]$name, [string]$value) { Publish-ProtocolState $SessionDirectory $name $value }
 function Request-Restart([string]$command) {
@@ -34,7 +48,7 @@ try {
     $source = Get-Item -LiteralPath $PublishedBinary
     $target = Get-Item -LiteralPath $TargetPath
     if ($source.FullName -eq $target.FullName -or $target.Extension -ne '.exe') { throw 'Invalid target' }
-    if ($source.Length -ne $ExpectedSize -or (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash -ne $ExpectedSHA256) { throw 'Update size/digest mismatch' }
+    if ($source.Length -ne $ExpectedSize -or (Get-DesktopUpdateSha256 $source.FullName) -ne $ExpectedSHA256) { throw 'Update size/digest mismatch' }
     $oldVersion = $target.VersionInfo.ProductVersion.Split('+')[0]
     $newVersion = $source.VersionInfo.ProductVersion.Split('+')[0]
     if ($newVersion -ne $ExpectedVersion -or [version]$newVersion -le [version]$oldVersion -or $source.VersionInfo.ProductName -ne $ApplicationId) { throw 'Foreign or stale executable' }
@@ -48,7 +62,7 @@ try {
     # Complete identity/signature/digest and destination staging BEFORE readiness.
     $staged = $target.FullName + '.' + [guid]::NewGuid().ToString('N') + '.new'
     Copy-Item -LiteralPath $source.FullName -Destination $staged
-    if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ne $ExpectedSHA256) { throw 'Staged digest mismatch' }
+    if ((Get-DesktopUpdateSha256 $staged) -ne $ExpectedSHA256) { throw 'Staged digest mismatch' }
     Write-State 'helper.state' 'ready'
     $deadline = [DateTime]::UtcNow.AddSeconds(120)
     $exitApproved = $false

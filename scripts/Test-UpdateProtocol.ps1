@@ -18,6 +18,30 @@ function Wait-State([string]$path, [string]$pattern, [int]$seconds = 100) {
     throw "Timed out waiting for $pattern at $path; last message=[$observed]"
 }
 try {
+  $helper = Join-Path $repo 'Updates/Apply-Update.ps1'
+  # Load only the exact production hash function, without running a transaction.
+  $tokens = $null; $parseErrors = $null
+  $ast = [Management.Automation.Language.Parser]::ParseFile([IO.Path]::GetFullPath($helper), [ref]$tokens, [ref]$parseErrors)
+  if ($parseErrors.Count -ne 0) { throw 'Production helper parse failed' }
+  $definitions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-DesktopUpdateSha256' }, $false))
+  if ($definitions.Count -ne 1) { throw 'Expected exactly one production SHA-256 function' }
+  . ([scriptblock]::Create($definitions[0].Extent.Text))
+  $knownFile = Join-Path $root 'known-hash.bin'
+  [IO.File]::WriteAllBytes($knownFile, [Text.Encoding]::ASCII.GetBytes('abc'))
+  $actual = @(Get-DesktopUpdateSha256 $knownFile)
+  if ($actual.Count -ne 1 -or $actual[0] -isnot [string] -or $actual[0] -cne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' -or $actual[0] -cnotmatch '^[0-9a-f]{64}$') { throw 'Production SHA-256 known-byte digest/output mismatch' }
+  # Successful hashing must close its file handle, and a denied open must throw.
+  $exclusive = [IO.FileStream]::new($knownFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  try {
+    $denied = $false
+    try { $null = Get-DesktopUpdateSha256 $knownFile } catch { $denied = $true }
+    if (-not $denied) { throw 'Production SHA-256 accepted a denied file open' }
+  } finally { $exclusive.Dispose() }
+  if ((Get-DesktopUpdateSha256 $knownFile) -cne $actual[0]) { throw 'Production SHA-256 failed after denied open' }
+  [IO.File]::WriteAllBytes($knownFile, [byte[]]@())
+  if ((Get-DesktopUpdateSha256 $knownFile) -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') { throw 'Production SHA-256 empty-file digest mismatch' }
+  Remove-Item -LiteralPath $knownFile -Force
+  Write-Output 'Production SHA-256: known-byte/empty digests, canonical single output and file-handle cleanup PASS'
     $fixture = Join-Path $root 'fixture'; New-Item -ItemType Directory $fixture | Out-Null
     @'
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><AssemblyName>UpdateFixture</AssemblyName><Product>UpdateFixture</Product><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>
@@ -60,9 +84,9 @@ class Program {
         $parent = Start-Process $target -PassThru
         Wait-State "$target.version" '1.0.0'; $context = [IO.File]::ReadAllText("$target.context")
         $initialEvidence = [IO.File]::ReadAllText("$target.$($parent.Id).evidence") | ConvertFrom-Json
-        $originalHash = (Get-FileHash $target -Algorithm SHA256).Hash
+        $originalHash = (Get-DesktopUpdateSha256 $target)
         if ($scenario -eq 'rollback-context') { [IO.File]::WriteAllText("$target.fail-new", '') }
-        $hash = (Get-FileHash $binary -Algorithm SHA256).Hash
+        $hash = (Get-DesktopUpdateSha256 $binary)
         if ($scenario -eq 'reject-preflight') { $hash = '0' * 64 }
         $helperArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'Updates/Apply-Update.ps1'),'-PublishedBinary',$binary,'-TargetPath',$target,'-ExpectedSHA256',$hash,'-ExpectedSize',(Get-Item $binary).Length.ToString(),'-ExpectedVersion','1.0.1','-ApplicationId','UpdateFixture','-ParentId',$parent.Id.ToString(),'-SessionDirectory',$session)
         if ($scenario -eq 'exit-interleaving') { $helperArgs += '-TestReadBarrier' }
@@ -73,7 +97,7 @@ class Program {
         $launcher = Start-Process powershell.exe -ArgumentList $quoted -PassThru
         $status = Join-Path $session 'helper.state'
         if ($scenario -eq 'reject-preflight') {
-            Wait-State $status 'failed:*'; if ($parent.HasExited) { throw 'Preflight rejection stopped parent' }
+            Wait-State $status 'failed:Update size/digest mismatch'; if ($parent.HasExited) { throw 'Preflight rejection stopped parent' }
         } else {
             Wait-State $status 'ready'
             if ($scenario -eq 'save-failure') {
@@ -93,7 +117,7 @@ class Program {
                 $evidence = [IO.File]::ReadAllText("$target.$newPid.evidence") | ConvertFrom-Json
                 if ($evidence.pid -ne $newPid -or $evidence.nonce -eq $initialEvidence.nonce -or $evidence.context -ne $context -or $evidence.version -ne $expectedVersion) { throw 'Fresh restart context/version/nonce proof failed' }
                 $diskVersion = (Get-Item $target).VersionInfo.ProductVersion.Split('+')[0]
-                $diskHash = (Get-FileHash $target -Algorithm SHA256).Hash
+                $diskHash = (Get-DesktopUpdateSha256 $target)
                 $expectedHash = if ($scenario -eq 'rollback-context') { $originalHash } else { $hash }
                 if ($diskVersion -ne $expectedVersion -or $diskHash -ne $expectedHash) { throw 'On-disk restore/replacement version/hash mismatch' }
                 if ($scenario -eq 'rollback-context' -and (Read-ProtocolState $session 'launch.state') -ne 'rollback-running') { throw 'Rollback was not acknowledged' }
