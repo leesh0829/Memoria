@@ -46,6 +46,7 @@ public sealed class DesktopUpdateService
             if (_memoria) helper = Extract("InstalledUpdates.Install-Memoria.ps1", Path.GetDirectoryName(binary)!);
             var target = Environment.ProcessPath ?? throw new InvalidOperationException("Executable path unavailable.");
             var directory = Path.GetDirectoryName(binary)!;
+            Extract("InstalledUpdates.StateProtocol.ps1", directory);
             var launcher = Extract("InstalledUpdates.Launch-Update.ps1", directory);
             var arguments = new[]
             { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,

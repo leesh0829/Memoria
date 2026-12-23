@@ -1,0 +1,38 @@
+# Files are complete immutable messages, published by same-directory atomic rename.
+# Readers permit delete/rename; transient Windows sharing races get a bounded retry.
+function Read-ProtocolState([string]$directory, [string]$name) {
+    $path = Join-Path $directory $name
+    $deadline = [DateTime]::UtcNow.AddSeconds(2)
+    do {
+        $stream = $null; $reader = $null
+        try {
+            $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            if ($stream.Length -gt 65536) { throw [IO.InvalidDataException]::new('Protocol message too large') }
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+            return $reader.ReadToEnd().Trim()
+        } catch [IO.FileNotFoundException] { return ''
+        } catch [IO.DirectoryNotFoundException] { return ''
+        } catch [IO.IOException] {
+            if ($_.Exception -is [IO.InvalidDataException] -or [DateTime]::UtcNow -ge $deadline) { throw }
+        } catch [UnauthorizedAccessException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
+        } finally { if ($reader) { $reader.Dispose() }; if ($stream) { $stream.Dispose() } }
+        Start-Sleep -Milliseconds 20
+    } while ($true)
+}
+function Publish-ProtocolState([string]$directory, [string]$name, [string]$message) {
+    $path = Join-Path $directory $name
+    $temporary = Join-Path $directory ('.message-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllText($temporary, $message, [Text.UTF8Encoding]::new($false))
+        $deadline = [DateTime]::UtcNow.AddSeconds(2)
+        do {
+            try {
+                if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, $null) }
+                else { [IO.File]::Move($temporary, $path) }
+                return
+            } catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
+            } catch [UnauthorizedAccessException] { if ([DateTime]::UtcNow -ge $deadline) { throw } }
+            Start-Sleep -Milliseconds 20
+        } while ($true)
+    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}

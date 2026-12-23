@@ -3,12 +3,14 @@ param([switch]$InteractiveUac)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+. (Join-Path $repo 'Updates/StateProtocol.ps1')
+& (Join-Path $PSScriptRoot 'Test-StateProtocol.ps1')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('update-protocol-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $root | Out-Null
 function Wait-State([string]$path, [string]$pattern, [int]$seconds = 100) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
-        if ((Test-Path $path) -and [IO.File]::ReadAllText($path).Trim() -like $pattern) { return }
+        if ((Read-ProtocolState (Split-Path $path) ([IO.Path]::GetFileName($path))) -like $pattern) { return }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Timed out waiting for $pattern at $path"
@@ -32,6 +34,8 @@ class Program {
   if(!OpenProcessToken(System.Diagnostics.Process.GetCurrentProcess().Handle,8,out var token)) throw new Exception("token");
   if(!GetTokenInformation(token,20,out var elevated,4,out _)) throw new Exception("elevation"); CloseHandle(token);
   var context=WindowsIdentity.GetCurrent().User!.Value+"|"+elevated+"|"+Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+  var evidence = System.Text.Json.JsonSerializer.Serialize(new { pid=Environment.ProcessId, nonce=Guid.NewGuid().ToString("N"), context, version=v });
+  File.WriteAllText(exe+"."+Environment.ProcessId+".evidence",evidence);
   File.WriteAllText(exe+".context",context); File.WriteAllText(exe+".version",v);
   while(!File.Exists(exe+"."+Environment.ProcessId+".exit")) Thread.Sleep(50);
  }
@@ -47,6 +51,8 @@ class Program {
         $binary = Join-Path $session 'UpdateFixture.exe'; Copy-Item (Join-Path $root '1.0.1/UpdateFixture.exe') $binary
         $parent = Start-Process $target -PassThru
         Wait-State "$target.version" '1.0.0'; $context = [IO.File]::ReadAllText("$target.context")
+        $initialEvidence = [IO.File]::ReadAllText("$target.$($parent.Id).evidence") | ConvertFrom-Json
+        $originalHash = (Get-FileHash $target -Algorithm SHA256).Hash
         if ($scenario -eq 'rollback-context') { [IO.File]::WriteAllText("$target.fail-new", '') }
         $hash = (Get-FileHash $binary -Algorithm SHA256).Hash
         if ($scenario -eq 'reject-preflight') { $hash = '0' * 64 }
@@ -62,14 +68,24 @@ class Program {
         } else {
             Wait-State $status 'ready'
             if ($scenario -eq 'save-failure') {
-                [IO.File]::WriteAllText((Join-Path $session 'app.state'), 'abort')
+                Publish-ProtocolState $session 'app.state' 'abort'
                 Wait-State $status 'failed:*'; if ($parent.HasExited) { throw 'Save failure stopped parent' }
             } else {
-                [IO.File]::WriteAllText((Join-Path $session 'app.state'), 'commit')
+                Publish-ProtocolState $session 'app.state' 'commit'
                 [IO.File]::WriteAllText("$target.$($parent.Id).exit", '')
                 if (-not $parent.WaitForExit(10000)) { throw 'Fixture did not exit gracefully' }
                 Wait-State $status $(if ($scenario -eq 'success-context') { 'done' } else { 'failed:*' })
                 $expectedVersion = if ($scenario -eq 'success-context') { '1.0.1' } else { '1.0.0' }
+                $live = @(Get-Process UpdateFixture -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target -and -not $_.HasExited })
+                if ($live.Count -ne 1 -or $live[0].Id -eq $parent.Id) { throw 'No unique new live replacement/rollback PID' }
+                $newPid = $live[0].Id
+                $evidence = [IO.File]::ReadAllText("$target.$newPid.evidence") | ConvertFrom-Json
+                if ($evidence.pid -ne $newPid -or $evidence.nonce -eq $initialEvidence.nonce -or $evidence.context -ne $context -or $evidence.version -ne $expectedVersion) { throw 'Fresh restart context/version/nonce proof failed' }
+                $diskVersion = (Get-Item $target).VersionInfo.ProductVersion.Split('+')[0]
+                $diskHash = (Get-FileHash $target -Algorithm SHA256).Hash
+                $expectedHash = if ($scenario -eq 'rollback-context') { $originalHash } else { $hash }
+                if ($diskVersion -ne $expectedVersion -or $diskHash -ne $expectedHash) { throw 'On-disk restore/replacement version/hash mismatch' }
+                if ($scenario -eq 'rollback-context' -and (Read-ProtocolState $session 'launch.state') -ne 'rollback-running') { throw 'Rollback was not acknowledged' }
                 if ([IO.File]::ReadAllText("$target.version") -ne $expectedVersion -or [IO.File]::ReadAllText("$target.context") -ne $context) { throw 'Restart version/SID/elevation/LocalAppData mismatch' }
             }
         }

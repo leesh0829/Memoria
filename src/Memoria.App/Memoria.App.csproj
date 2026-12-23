@@ -37,6 +37,7 @@
     <Compile Include="..\..\Updates\*.cs" Link="Updates\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\Updates\Apply-Update.ps1" LogicalName="InstalledUpdates.Apply-Update.ps1" />
     <EmbeddedResource Include="..\..\Updates\Launch-Update.ps1" LogicalName="InstalledUpdates.Launch-Update.ps1" />
+    <EmbeddedResource Include="..\..\Updates\StateProtocol.ps1" LogicalName="InstalledUpdates.StateProtocol.ps1" />
     <EmbeddedResource Include="..\..\scripts\Install-Memoria.ps1" LogicalName="InstalledUpdates.Install-Memoria.ps1" />
   </ItemGroup>
 </Project>

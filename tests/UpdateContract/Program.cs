@@ -72,7 +72,29 @@ try
 }
 finally { Directory.Delete(session, true); }
 
-Console.WriteLine($"PASS: {passed} update contract, HTTP and handshake checks");
+var atomicDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); Directory.CreateDirectory(atomicDirectory);
+try
+{
+    string Message(int index) => index + ":" + new string('한', 8192);
+    StateProtocol.Publish(atomicDirectory, "test.state", Message(0));
+    if (StateProtocol.Read(atomicDirectory, "test.state") != Message(0)) throw new Exception("Complete UTF8 publication failed"); passed++;
+    var writer = Task.Run(() => { for (int index = 1; index <= 200; index++) StateProtocol.Publish(atomicDirectory, "test.state", Message(index)); });
+    var readers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+    {
+        do
+        {
+            var value = StateProtocol.Read(atomicDirectory, "test.state");
+            var separator = value.IndexOf(':');
+            if (separator < 1 || !int.TryParse(value[..separator], out var index) || value != Message(index)) throw new Exception("Partial state read");
+        } while (!writer.IsCompleted);
+    })).ToArray();
+    await Task.WhenAll(readers.Append(writer)); passed++;
+    if (StateProtocol.Read(atomicDirectory, "test.state") != Message(200)) throw new Exception("Final completion lost after writer exit"); passed++;
+    if (Directory.EnumerateFiles(atomicDirectory, ".message-*").Any()) throw new Exception("Publication temporary files leaked"); passed++;
+}
+finally { Directory.Delete(atomicDirectory, true); }
+
+Console.WriteLine($"PASS: {passed} update contract, HTTP, handshake and atomic state checks");
 
 sealed class FakeHttp(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
 {

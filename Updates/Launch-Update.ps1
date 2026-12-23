@@ -4,12 +4,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # This companion is started directly by the application WITHOUT elevation. It retains
 # the initiating user's token/environment even when UAC uses another administrator.
-function Read-State([string]$name) {
-    $path = Join-Path $SessionDirectory $name
-    if (Test-Path -LiteralPath $path) { return ([IO.File]::ReadAllText($path)).Trim() }
-    return ''
-}
-function Write-State([string]$name, [string]$value) { [IO.File]::WriteAllText((Join-Path $SessionDirectory $name), $value) }
+. (Join-Path $PSScriptRoot 'StateProtocol.ps1')
+function Read-State([string]$name) { return Read-ProtocolState $SessionDirectory $name }
+function Write-State([string]$name, [string]$value) { Publish-ProtocolState $SessionDirectory $name $value }
 $helperProcess = $null
 try {
     $request = [IO.File]::ReadAllText((Join-Path $SessionDirectory 'request.json')) | ConvertFrom-Json
@@ -24,7 +21,12 @@ try {
     do {
         $state = Read-State 'helper.state'
         if ($state -eq 'done' -or $state.StartsWith('failed:')) { break }
-        if ($helperProcess.HasExited) { throw 'Installer exited without a completion acknowledgement' }
+        if ($helperProcess.HasExited) {
+            # The helper may have published completion between our last read and exit.
+            $state = Read-State 'helper.state'
+            if ($state -eq 'done' -or $state.StartsWith('failed:')) { break }
+            throw 'Installer exited without a completion acknowledgement'
+        }
         $command = Read-State 'launch.command'
         if ($command -and $command -ne $lastCommand) {
             $lastCommand = $command

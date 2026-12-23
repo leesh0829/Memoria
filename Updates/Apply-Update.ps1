@@ -14,12 +14,9 @@ $ErrorActionPreference = 'Stop'
 $backup = $null
 $replacementStarted = $false
 $staged = $null
-function Read-State([string]$name) {
-    $path = Join-Path $SessionDirectory $name
-    if (Test-Path -LiteralPath $path) { return ([IO.File]::ReadAllText($path)).Trim() }
-    return ''
-}
-function Write-State([string]$name, [string]$value) { [IO.File]::WriteAllText((Join-Path $SessionDirectory $name), $value) }
+. (Join-Path $PSScriptRoot 'StateProtocol.ps1')
+function Read-State([string]$name) { return Read-ProtocolState $SessionDirectory $name }
+function Write-State([string]$name, [string]$value) { Publish-ProtocolState $SessionDirectory $name $value }
 function Request-Restart([string]$command) {
     Write-State 'launch.command' $command
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
