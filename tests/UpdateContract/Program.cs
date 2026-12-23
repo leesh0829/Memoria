@@ -85,11 +85,18 @@ try
         {
             var value = StateProtocol.Read(atomicDirectory, "test.state");
             var separator = value.IndexOf(':');
-            if (separator < 1 || !int.TryParse(value[..separator], out var index) || value != Message(index)) throw new Exception("Partial state read");
+            if (separator < 1 || !int.TryParse(value[..separator], out var index) || value != Message(index)) throw new Exception($"Partial state read: chars={value.Length}, prefix={value[..Math.Min(value.Length, 40)]}");
         } while (!writer.IsCompleted);
     })).ToArray();
     await Task.WhenAll(readers.Append(writer)); passed++;
     if (StateProtocol.Read(atomicDirectory, "test.state") != Message(200)) throw new Exception("Final completion lost after writer exit"); passed++;
+    var exclusiveLease = new FileStream(Path.Combine(atomicDirectory, "test.state.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    var pendingPublication = Task.Run(() => StateProtocol.Publish(atomicDirectory, "test.state", Message(201)));
+    await Task.Delay(100);
+    if (pendingPublication.IsCompleted) throw new Exception("Publication ignored an exclusive read/write lease");
+    exclusiveLease.Dispose();
+    await pendingPublication;
+    if (StateProtocol.Read(atomicDirectory, "test.state") != Message(201)) throw new Exception("Publication did not recover from a transient lease"); passed++;
     if (Directory.EnumerateFiles(atomicDirectory, ".message-*").Any()) throw new Exception("Publication temporary files leaked"); passed++;
 }
 finally { Directory.Delete(atomicDirectory, true); }

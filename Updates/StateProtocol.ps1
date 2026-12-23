@@ -4,8 +4,9 @@ function Read-ProtocolState([string]$directory, [string]$name) {
     $path = Join-Path $directory $name
     $deadline = [DateTime]::UtcNow.AddSeconds(2)
     do {
-        $stream = $null; $reader = $null
+        $stream = $null; $reader = $null; $lease = $null
         try {
+            $lease = [IO.FileStream]::new($path + ".lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
             $stream = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
             if ($stream.Length -gt 65536) { throw [IO.InvalidDataException]::new('Protocol message too large') }
             $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
@@ -15,7 +16,7 @@ function Read-ProtocolState([string]$directory, [string]$name) {
         } catch [IO.IOException] {
             if ($_.Exception -is [IO.InvalidDataException] -or [DateTime]::UtcNow -ge $deadline) { throw }
         } catch [UnauthorizedAccessException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
-        } finally { if ($reader) { $reader.Dispose() }; if ($stream) { $stream.Dispose() } }
+        } finally { if ($reader) { $reader.Dispose() }; if ($stream) { $stream.Dispose() }; if ($lease) { $lease.Dispose() } }
         Start-Sleep -Milliseconds 20
     } while ($true)
 }
@@ -26,12 +27,15 @@ function Publish-ProtocolState([string]$directory, [string]$name, [string]$messa
         [IO.File]::WriteAllText($temporary, $message, [Text.UTF8Encoding]::new($false))
         $deadline = [DateTime]::UtcNow.AddSeconds(2)
         do {
+            $lease = $null
             try {
+                $lease = [IO.FileStream]::new($path + ".lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
                 if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, $null) }
                 else { [IO.File]::Move($temporary, $path) }
                 return
             } catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
-            } catch [UnauthorizedAccessException] { if ([DateTime]::UtcNow -ge $deadline) { throw } }
+            } catch [UnauthorizedAccessException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
+            } finally { if ($lease) { $lease.Dispose() } }
             Start-Sleep -Milliseconds 20
         } while ($true)
     } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }

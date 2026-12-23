@@ -10,10 +10,12 @@ New-Item -ItemType Directory $root | Out-Null
 function Wait-State([string]$path, [string]$pattern, [int]$seconds = 100) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
-        if ((Read-ProtocolState (Split-Path $path) ([IO.Path]::GetFileName($path))) -like $pattern) { return }
+        $observed = Read-ProtocolState (Split-Path $path) ([IO.Path]::GetFileName($path))
+        if ($observed -like $pattern) { return }
+        if ($observed.StartsWith('failed:')) { throw "Unexpected helper rejection waiting for ${pattern}: $observed" }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "Timed out waiting for $pattern at $path"
+    throw "Timed out waiting for $pattern at $path; last message=[$observed]"
 }
 try {
     $fixture = Join-Path $root 'fixture'; New-Item -ItemType Directory $fixture | Out-Null
@@ -45,10 +47,16 @@ class Program {
         & dotnet publish (Join-Path $fixture 'Fixture.csproj') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:Version=$version" -o (Join-Path $root $version)
         if ($LASTEXITCODE -ne 0) { throw 'Fixture publish failed' }
     }
-    foreach ($scenario in @('reject-preflight', 'save-failure', 'success-context', 'rollback-context')) {
+    foreach ($scenario in @('reject-preflight', 'save-failure', 'success-context', 'exit-interleaving', 'rollback-context')) {
         $case = Join-Path $root $scenario; $session = Join-Path $case 'session'; New-Item -ItemType Directory $session -Force | Out-Null
         $target = Join-Path $case 'UpdateFixture.exe'; Copy-Item (Join-Path $root '1.0.0/UpdateFixture.exe') $target
         $binary = Join-Path $session 'UpdateFixture.exe'; Copy-Item (Join-Path $root '1.0.1/UpdateFixture.exe') $binary
+        $sourceVersion = (Get-Item $binary).VersionInfo.ProductVersion.Split('+')[0]
+        $installedVersion = (Get-Item $target).VersionInfo.ProductVersion.Split('+')[0]
+        $sourceSignature = (Get-AuthenticodeSignature $binary).Status
+        $installedSignature = (Get-AuthenticodeSignature $target).Status
+        Write-Host "Fixture preflight $scenario old=$installedVersion new=$sourceVersion oldSignature=$installedSignature newSignature=$sourceSignature"
+        if ($sourceVersion -ne '1.0.1' -or $installedVersion -ne '1.0.0') { throw 'Fixture build produced unexpected versions' }
         $parent = Start-Process $target -PassThru
         Wait-State "$target.version" '1.0.0'; $context = [IO.File]::ReadAllText("$target.context")
         $initialEvidence = [IO.File]::ReadAllText("$target.$($parent.Id).evidence") | ConvertFrom-Json
@@ -57,6 +65,7 @@ class Program {
         $hash = (Get-FileHash $binary -Algorithm SHA256).Hash
         if ($scenario -eq 'reject-preflight') { $hash = '0' * 64 }
         $helperArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'Updates/Apply-Update.ps1'),'-PublishedBinary',$binary,'-TargetPath',$target,'-ExpectedSHA256',$hash,'-ExpectedSize',(Get-Item $binary).Length.ToString(),'-ExpectedVersion','1.0.1','-ApplicationId','UpdateFixture','-ParentId',$parent.Id.ToString(),'-SessionDirectory',$session)
+        if ($scenario -eq 'exit-interleaving') { $helperArgs += '-TestReadBarrier' }
         @{ arguments = $helperArgs; target = $target } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $session 'request.json')
         $launchArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'Updates/Launch-Update.ps1'),'-SessionDirectory',$session)
         if (-not $InteractiveUac) { $launchArgs += '-AlreadyElevated' }
@@ -71,11 +80,13 @@ class Program {
                 Publish-ProtocolState $session 'app.state' 'abort'
                 Wait-State $status 'failed:*'; if ($parent.HasExited) { throw 'Save failure stopped parent' }
             } else {
+                if ($scenario -eq 'exit-interleaving') { Wait-State (Join-Path $session 'read-barrier.state') 'observed' }
                 Publish-ProtocolState $session 'app.state' 'commit'
                 [IO.File]::WriteAllText("$target.$($parent.Id).exit", '')
                 if (-not $parent.WaitForExit(10000)) { throw 'Fixture did not exit gracefully' }
-                Wait-State $status $(if ($scenario -eq 'success-context') { 'done' } else { 'failed:*' })
-                $expectedVersion = if ($scenario -eq 'success-context') { '1.0.1' } else { '1.0.0' }
+                if ($scenario -eq 'exit-interleaving') { Publish-ProtocolState $session 'release-read.state' 'release' }
+                Wait-State $status $(if ($scenario -ne 'rollback-context') { 'done' } else { 'failed:*' })
+                $expectedVersion = if ($scenario -ne 'rollback-context') { '1.0.1' } else { '1.0.0' }
                 $live = @(Get-Process UpdateFixture -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target -and -not $_.HasExited })
                 if ($live.Count -ne 1 -or $live[0].Id -eq $parent.Id) { throw 'No unique new live replacement/rollback PID' }
                 $newPid = $live[0].Id
@@ -95,4 +106,23 @@ class Program {
         if (Test-Path $session) { throw 'Payload session leaked' }
         Write-Host "PASS native: $scenario"
     }
-} finally { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
+ } catch {
+    $reason = $_ | Out-String
+    Write-Host "Native fixture failure: $reason"
+    $diagnostics = Join-Path $repo '.update-test-diagnostics'
+    New-Item -ItemType Directory $diagnostics -Force | Out-Null
+    $reason | Set-Content (Join-Path $diagnostics 'failure.txt')
+    Get-ChildItem $root -Recurse -File | Where-Object { $_.Extension -in @('.state','.json','.version','.context','.evidence','.log') } | ForEach-Object {
+        try {
+            $relative = $_.FullName.Substring($root.Length + 1).Replace('\','_').Replace('/','_')
+            Copy-Item $_.FullName (Join-Path $diagnostics $relative)
+        } catch { Write-Warning "Could not preserve diagnostic $($_.Exception.Message)" }
+    }
+    throw
+} finally {
+    # Never leave disposable fixture processes behind on a failing CI assertion.
+    Get-Process UpdateFixture -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root*" } | ForEach-Object {
+        [IO.File]::WriteAllText("$($_.Path).$($_.Id).exit", ''); $null = $_.WaitForExit(10000)
+    }
+    Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+}

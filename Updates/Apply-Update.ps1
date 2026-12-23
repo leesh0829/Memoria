@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$ExpectedVersion,
     [Parameter(Mandatory)][string]$ApplicationId,
     [Parameter(Mandatory)][int]$ParentId,
-    [Parameter(Mandatory)][string]$SessionDirectory
+    [Parameter(Mandatory)][string]$SessionDirectory,
+    [switch]$TestReadBarrier
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -50,14 +51,30 @@ try {
     if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ne $ExpectedSHA256) { throw 'Staged digest mismatch' }
     Write-State 'helper.state' 'ready'
     $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    $exitApproved = $false
     do {
         $state = Read-State 'app.state'
         if ($state -eq 'abort') { throw 'Application cancelled update or could not save' }
-        if ($state -eq 'commit' -and $parent.HasExited) { break }
-        if ($parent.HasExited -and $state -ne 'commit') { throw 'Application exited without shutdown approval' }
+        if ($TestReadBarrier) {
+            # Native fault test forces commit+exit after this initial state snapshot.
+            Write-State 'read-barrier.state' 'observed'
+            $barrierDeadline = [DateTime]::UtcNow.AddSeconds(15)
+            while ((Read-State 'release-read.state') -ne 'release') {
+                if ([DateTime]::UtcNow -ge $barrierDeadline) { throw 'Test read barrier timed out' }
+                Start-Sleep -Milliseconds 20
+            }
+            $TestReadBarrier = $false
+        }
+        if ($parent.HasExited) {
+            # A commit or abort may have been published after the pre-exit snapshot.
+            $state = Read-State 'app.state'
+            if ($state -eq 'abort') { throw 'Application cancelled update or could not save' }
+            if ($state -eq 'commit') { $exitApproved = $true; break }
+            throw 'Application exited without shutdown approval'
+        }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($state -ne 'commit' -or -not $parent.HasExited) { throw 'Controlled shutdown timed out' }
+    if (-not $exitApproved) { throw 'Controlled shutdown timed out' }
     $backup = $target.FullName + '.' + [guid]::NewGuid().ToString('N') + '.backup'
     [IO.File]::Replace($staged, $target.FullName, $backup)
     $replacementStarted = $true

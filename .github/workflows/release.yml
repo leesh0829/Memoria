@@ -26,6 +26,13 @@ jobs:
       - name: Native update protocol fault and context tests
         shell: pwsh
         run: ./scripts/Test-UpdateProtocol.ps1
+      - name: Preserve native protocol failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-update-failure
+          path: .update-test-diagnostics/
+          if-no-files-found: ignore
       - name: Publish native Windows single executable
         run: dotnet publish src/Memoria.App/Memoria.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:EnableCompressionInSingleFile=false -o publish
       - name: Verify identity, icon, scripts and generate bounded update metadata

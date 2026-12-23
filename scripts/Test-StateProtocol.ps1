@@ -11,11 +11,14 @@ if ($Worker -eq 'writer') {
 }
 if ($Worker -eq 'reader') {
     Publish-ProtocolState $Directory ("reader.$PID.ready") 'ready'
+    $seen = @{}
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         $allFinal = $true
         foreach ($name in $names) {
             $value = Read-ProtocolState $Directory $name
+            if (-not $value -and $seen.ContainsKey($name)) { throw "Published state disappeared: $name" }
+            if ($value) { $seen[$name] = $true }
             if ($value -and $value -notmatch '^([0-9]+):x{8192}$') { throw "Partial publication: $name" }
             if (-not $value.StartsWith('200:')) { $allFinal = $false }
         }
