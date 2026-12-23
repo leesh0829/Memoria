@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-23
+### Added
+- Stable GitHub update recommendation and manual tray action, bounded verified downloads, controlled save/exit and native installer replacement with rollback.
+### Changed
+- New Memoria artwork for the executable, window and tray icons. Published binaries use the existing installer entrypoint and preserve the running executable path and LocalAppData.
+### Validation
+- Portable update contract checks; native WPF build/tests/installation require Windows CI or the installer handoff.
+
 ## [0.15.1] - 2026-12-11
 ### Fixed
 - 주간보고 A/C 집계 종료일을 금주 목요일에서 금주 금요일로 복원. 전주 금요일~금주 금요일 양끝 날짜의 업무·이슈를 포함하며, 일일업무일지와 구글 시트 생성에 동일하게 적용.

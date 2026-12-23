@@ -4,6 +4,7 @@
         xmlns:vm="clr-namespace:Memoria.App.ViewModels"
         xmlns:views="clr-namespace:Memoria.App.Views"
         xmlns:beh="clr-namespace:Memoria.App.Behaviors"
+        Icon="/Assets/app.ico"
         Title="Memoria" Height="640" Width="980"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"

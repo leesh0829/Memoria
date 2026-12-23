@@ -20,6 +20,9 @@ public interface ITrayService : IDisposable
 public sealed class TrayService : ITrayService
 {
     private TaskbarIcon? _icon;
+    private MenuItem? _updateItem;
+    public event EventHandler? CheckUpdatesRequested;
+    public void RecommendUpdate(string message) { if (_updateItem is not null) _updateItem.Header = message; }
 
     public event EventHandler? ToggleRequested;
     public event EventHandler? NewNoteRequested;
@@ -44,6 +47,8 @@ public sealed class TrayService : ITrayService
         menu.Items.Add(BuildItem("새 메모(Ctrl+Alt+N)", (_, _) => NewNoteRequested?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(BuildItem("열기", (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(BuildItem("설정", (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty)));
+        _updateItem = BuildItem("업데이트 확인", (_, _) => CheckUpdatesRequested?.Invoke(this, EventArgs.Empty));
+        menu.Items.Add(_updateItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(BuildItem("종료", (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty)));
         _icon.ContextMenu = menu;
