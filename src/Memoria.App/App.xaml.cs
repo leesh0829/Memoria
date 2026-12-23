@@ -24,6 +24,7 @@ namespace Memoria.App;
 public partial class App : Application
 {
     private ServiceProvider? _services;
+    private InstalledUpdates.DesktopUpdateService? _updates;
 
     // M6 — 필드 추가(기존 M2 필드 보존)
     private ISingleInstanceService _singleInstance = null!;
@@ -281,6 +282,20 @@ public partial class App : Application
         window.Show();
         loading.Close();
         _startupCompleted = true;
+        var updateTray = (TrayService)_tray;
+        _updates = new InstalledUpdates.DesktopUpdateService("Memoria", "leesh0829/Memoria",
+            message => MessageBox.Show(message, "Memoria", MessageBoxButton.YesNo) == MessageBoxResult.Yes,
+            message => MessageBox.Show(message, "Memoria"), updateTray.RecommendUpdate,
+            () => { ExitApplication(); return Task.CompletedTask; }, memoria: true,
+            prepareShutdown: async () =>
+            {
+                // Explicitly finish queued saves before initiating the existing exit lifecycle.
+                if (mainWindow.ViewModel.CurrentEditor is ChecklistViewModel checklist) await checklist.FlushSavesAsync();
+                var autosave = _services?.GetService<IAutosaveService>();
+                if (autosave is not null) await Task.Run(autosave.FlushAll);
+            });
+        updateTray.CheckUpdatesRequested += async (_, _) => await _updates.CheckAsync(true);
+        _ = _updates.CheckAsync(false);
         AppLog.Info("Startup stage=MainWindowShown");
         }
         catch (Exception ex)

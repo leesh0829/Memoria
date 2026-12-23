@@ -2,11 +2,28 @@
 param(
     [string]$InstallDirectory = (Join-Path ${env:ProgramFiles(x86)} "Memoria"),
     [switch]$SkipTests,
-    [switch]$NoStart
+    [switch]$NoStart,
+    [string]$PublishedBinary,
+    [string]$TargetPath,
+    [string]$ExpectedSHA256,
+    [long]$ExpectedSize,
+    [string]$ExpectedVersion,
+    [string]$ApplicationId,
+    [int]$ParentId,
+    [string]$SessionDirectory
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# Published updates enter through this same installer, before source-build/force-stop mode.
+if ($PublishedBinary) {
+    if ($ApplicationId -ne 'Memoria' -or [IO.Path]::GetFileName($TargetPath) -ne 'Memoria.exe') { throw 'Foreign Memoria update' }
+    $helper = Join-Path $PSScriptRoot 'Apply-Update.ps1'
+    if (-not (Test-Path -LiteralPath $helper)) { $helper = Join-Path $PSScriptRoot '..\Updates\Apply-Update.ps1' }
+    & $helper -PublishedBinary $PublishedBinary -TargetPath $TargetPath -ExpectedSHA256 $ExpectedSHA256 -ExpectedSize $ExpectedSize -ExpectedVersion $ExpectedVersion -ApplicationId $ApplicationId -ParentId $ParentId -SessionDirectory $SessionDirectory
+    exit $LASTEXITCODE
+}
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $solution = Join-Path $repoRoot "Memoria.sln"
