@@ -70,10 +70,17 @@ function Wait-Worker($process, [int]$timeout, [string]$failure) {
     $workerInfo = @($workers | Where-Object { $_.Process -eq $process })[0]
     $waited = $process.WaitForExit($timeout)
     $code = $null
-    if ($waited) { $code = $process.ExitCode }
+    if ($waited) { $process.WaitForExit(); $code = $process.ExitCode }
     Write-WorkerEvent @{ Event = 'wait'; Utc = [DateTime]::UtcNow.ToString('o'); Role = $workerInfo.Role; PID = $process.Id; Engine = $workerInfo.Engine; TimeoutMs = $timeout; WaitForExit = $waited; ExitCode = $code }
     Write-Host "Worker role=$($workerInfo.Role) PID=$($process.Id) engine=$($workerInfo.Engine) WaitForExit=$waited ExitCode=$(if ($null -eq $code) { 'null' } else { $code })"
-    if (-not $waited -or $null -eq $code -or $code -ne 0) { throw "$failure; diagnostics=$diagnostics" }
+    if (-not $waited -or $null -eq $code -or $code -ne 0) {
+        # Fixture errors only: expose a bounded copy even if artifact export fails.
+        if (Test-Path -LiteralPath $workerInfo.Stderr) {
+            $workerError = [IO.File]::ReadAllText($workerInfo.Stderr)
+            Write-Host ("Failing worker stderr (first 16384 characters): " + $workerError.Substring(0, [Math]::Min(16384, $workerError.Length)))
+        }
+        throw "$failure; diagnostics=$diagnostics"
+    }
 }
 try {
     # Regression: creation uses Move, but every subsequent publication must use Replace.
@@ -118,7 +125,7 @@ try {
             $ended = $workerInfo.Process.WaitForExit(10000)
             if (-not $ended) { $allEnded = $false }
             $exitStatus = $null
-            if ($ended) { $exitStatus = $workerInfo.Process.ExitCode }
+            if ($ended) { $workerInfo.Process.WaitForExit(); $exitStatus = $workerInfo.Process.ExitCode }
             Write-WorkerEvent @{ Event = 'cleanup'; Utc = [DateTime]::UtcNow.ToString('o'); Role = $workerInfo.Role; PID = $workerInfo.Process.Id; Engine = $workerInfo.Engine; WaitForExit = $ended; ExitCode = $exitStatus }
         } catch { $allEnded = $false; $_.Exception.ToString() | Add-Content -LiteralPath (Join-Path $diagnostics 'cleanup-error.txt') -Encoding UTF8 }
     }

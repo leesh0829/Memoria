@@ -35,6 +35,7 @@ jobs:
         with:
           name: native-update-failure
           path: .update-test-diagnostics/
+          include-hidden-files: true
           if-no-files-found: ignore
       - name: Publish native Windows single executable
         run: dotnet publish src/Memoria.App/Memoria.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:EnableCompressionInSingleFile=false -o publish
