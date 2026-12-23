@@ -23,6 +23,9 @@ jobs:
         run: dotnet run --project tests/UpdateContract/UpdateContract.csproj -c Release
       - name: Existing application tests
         run: dotnet test Memoria.sln -c Release
+      - name: Windows PowerShell 5.1 atomic state compatibility
+        shell: powershell
+        run: ./scripts/Test-StateProtocol.ps1
       - name: Native update protocol fault and context tests
         shell: pwsh
         run: ./scripts/Test-UpdateProtocol.ps1

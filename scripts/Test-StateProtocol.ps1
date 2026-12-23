@@ -37,9 +37,21 @@ New-Item -ItemType Directory $Directory | Out-Null
 function Start-Worker([string]$role) {
     $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$PSCommandPath,'-Directory',$Directory,'-Worker',$role)
     $quoted = @($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
-    return Start-Process powershell.exe -ArgumentList $quoted -PassThru
+    # Exercise this host's binder/runtime in every worker, including pwsh CI.
+    $engine = if ($PSVersionTable.PSEdition -eq 'Desktop') { Join-Path $PSHOME 'powershell.exe' } else { Join-Path $PSHOME 'pwsh.exe' }
+    return Start-Process $engine -ArgumentList $quoted -PassThru
 }
 try {
+    # Regression: creation uses Move, but every subsequent publication must use Replace.
+    # Run this script under both Windows PowerShell 5.1 and pwsh, without mocking IO.
+    if ([IO.File]::Exists((Join-Path $Directory 'compatibility.state'))) { throw 'Replacement fixture already exists' }
+    foreach ($index in 1..4) {
+        $expected = "$index" + ':' + ([string][char]0x03A9) + ([string][char]0xD55C) + ('x' * 8192)
+        Publish-ProtocolState $Directory 'compatibility.state' $expected
+        if ((Read-ProtocolState $Directory 'compatibility.state') -cne $expected) { throw "Replacement lost UTF-8 frame $index" }
+        if (@(Get-ChildItem $Directory -Filter '.message-*').Count -ne 0) { throw "Replacement leaked temporary/backup file $index" }
+    }
+    Write-Host "PASS native: initial and repeated atomic UTF-8 replacement on PowerShell $($PSVersionTable.PSVersion)"
     Publish-ProtocolState $Directory 'locked.state' 'old'
     $locker = Start-Worker 'lock'
     $deadline = [DateTime]::UtcNow.AddSeconds(10)

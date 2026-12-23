@@ -23,6 +23,8 @@ function Read-ProtocolState([string]$directory, [string]$name) {
 function Publish-ProtocolState([string]$directory, [string]$name, [string]$message) {
     $path = Join-Path $directory $name
     $temporary = Join-Path $directory ('.message-' + [guid]::NewGuid().ToString('N'))
+    # A real backup path avoids PowerShell converting a null string argument to ''.
+    $backup = $temporary + '.backup'
     try {
         [IO.File]::WriteAllText($temporary, $message, [Text.UTF8Encoding]::new($false))
         $deadline = [DateTime]::UtcNow.AddSeconds(2)
@@ -30,7 +32,7 @@ function Publish-ProtocolState([string]$directory, [string]$name, [string]$messa
             $lease = $null
             try {
                 $lease = [IO.FileStream]::new($path + ".lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-                if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, $null) }
+                if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, $backup) }
                 else { [IO.File]::Move($temporary, $path) }
                 return
             } catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw }
@@ -38,5 +40,8 @@ function Publish-ProtocolState([string]$directory, [string]$name, [string]$messa
             } finally { if ($lease) { $lease.Dispose() } }
             Start-Sleep -Milliseconds 20
         } while ($true)
-    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+    }
 }
