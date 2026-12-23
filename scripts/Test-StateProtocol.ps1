@@ -2,12 +2,13 @@
 param([string]$Directory, [ValidateSet('main','writer','reader','lock')][string]$Worker = 'main')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../Updates/StateProtocol.ps1')
+if ($Worker -in @('reader', 'writer')) { . (Join-Path $PSScriptRoot 'StateProtocol.Trace.ps1') }
+else { . (Join-Path $PSScriptRoot '../Updates/StateProtocol.ps1') }
 $names = @('app.state','launch.state','helper.state')
 try {
 if ($Worker -eq 'writer') {
-    foreach ($index in 1..200) { foreach ($name in $names) { Publish-ProtocolState $Directory $name ("$index" + ':' + ('x' * 8192)) } }
-    foreach ($name in $names) { Publish-ProtocolState $Directory $name ('200:' + ('x' * 8192)) }
+    foreach ($index in 1..200) { foreach ($name in $names) { Publish-ProtocolState $Directory $name ("$index" + ':' + ('x' * 8192)) -Trace } }
+    foreach ($name in $names) { Publish-ProtocolState $Directory $name ('200:' + ('x' * 8192)) -Trace }
     exit 0
 }
 if ($Worker -eq 'reader') {
@@ -18,11 +19,15 @@ if ($Worker -eq 'reader') {
         $allFinal = $true
         foreach ($name in $names) {
             $readStarted = [DateTime]::UtcNow
-            try { $value = Read-ProtocolState $Directory $name } catch {
+            try { $value = Read-ProtocolState $Directory $name -Trace:($seen.ContainsKey($name)) } catch {
                 throw "Read failed: name=$name lease=$(Join-Path $Directory ($name + '.lock')) elapsedMs=$(([DateTime]::UtcNow - $readStarted).TotalMilliseconds); $($_.Exception.ToString())"
             }
-            if (-not $value -and $seen.ContainsKey($name)) { throw "Published state disappeared: $name" }
-            if ($value) { $seen[$name] = $true }
+            if (-not $value -and $seen.ContainsKey($name)) {
+                $type = if ($null -eq $value) { '<null>' } else { $value.GetType().FullName }
+                [Console]::Error.WriteLine((@{ Event = 'falsey-after-seen'; Name = $name; PID = $PID; Utc = [DateTime]::UtcNow.ToString('o'); IsNull = ($null -eq $value); RuntimeType = $type; OutputCount = @($value).Count; LastValid = $seen[$name] } | ConvertTo-Json -Compress -Depth 4))
+                throw "Published state disappeared: $name"
+            }
+            if ($value) { $seen[$name] = @{ Prefix = $value.Substring(0, [Math]::Min(16, $value.Length)); ReadUtc = $readStarted.ToString('o') } }
             if ($value -and $value -notmatch '^([0-9]+):x{8192}$') { throw "Partial publication: $name length=$($value.Length) prefix=$($value.Substring(0, [Math]::Min(80, $value.Length)))" }
             if (-not $value.StartsWith('200:')) { $allFinal = $false }
         }
