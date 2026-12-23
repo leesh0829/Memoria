@@ -286,14 +286,14 @@ public partial class App : Application
         _updates = new InstalledUpdates.DesktopUpdateService("Memoria", "leesh0829/Memoria",
             message => MessageBox.Show(message, "Memoria", MessageBoxButton.YesNo) == MessageBoxResult.Yes,
             message => MessageBox.Show(message, "Memoria"), updateTray.RecommendUpdate,
-            async () =>
+            () => { ExitApplication(); return Task.CompletedTask; }, memoria: true,
+            prepareShutdown: async () =>
             {
                 // Explicitly finish queued saves before initiating the existing exit lifecycle.
                 if (mainWindow.ViewModel.CurrentEditor is ChecklistViewModel checklist) await checklist.FlushSavesAsync();
                 var autosave = _services?.GetService<IAutosaveService>();
                 if (autosave is not null) await Task.Run(autosave.FlushAll);
-                ExitApplication();
-            }, memoria: true);
+            });
         updateTray.CheckUpdatesRequested += async (_, _) => await _updates.CheckAsync(true);
         _ = _updates.CheckAsync(false);
         AppLog.Info("Startup stage=MainWindowShown");

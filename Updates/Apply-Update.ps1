@@ -6,13 +6,31 @@ param(
     [Parameter(Mandatory)][long]$ExpectedSize,
     [Parameter(Mandatory)][string]$ExpectedVersion,
     [Parameter(Mandatory)][string]$ApplicationId,
-    [Parameter(Mandatory)][int]$ParentId
+    [Parameter(Mandatory)][int]$ParentId,
+    [Parameter(Mandatory)][string]$SessionDirectory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $backup = $null
 $replacementStarted = $false
-$child = $null
+$staged = $null
+function Read-State([string]$name) {
+    $path = Join-Path $SessionDirectory $name
+    if (Test-Path -LiteralPath $path) { return ([IO.File]::ReadAllText($path)).Trim() }
+    return ''
+}
+function Write-State([string]$name, [string]$value) { [IO.File]::WriteAllText((Join-Path $SessionDirectory $name), $value) }
+function Request-Restart([string]$command) {
+    Write-State 'launch.command' $command
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $state = Read-State 'launch.state'
+        if ($state -eq "${command}-running") { return }
+        if ($state -eq "${command}-failed") { throw 'Original-user launcher reported startup failure' }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Original-user launcher did not acknowledge restart'
+}
 try {
     if ($ExpectedVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or $ExpectedSHA256 -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedSize -le 0 -or $ExpectedSize -gt 536870912) { throw 'Invalid update contract' }
     $source = Get-Item -LiteralPath $PublishedBinary
@@ -27,33 +45,39 @@ try {
     if ($oldSignature.Status -eq 'Valid') {
         if ($newSignature.Status -ne 'Valid' -or $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint) { throw 'Signing identity changed' }
     } elseif ($oldSignature.Status -ne 'NotSigned' -or $newSignature.Status -ne 'NotSigned') { throw 'Invalid or changed signing identity' }
-    $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
-    if ($null -ne $parent) {
-        if ($parent.Path -ne $target.FullName) { throw 'Unexpected parent process' }
-        if (-not $parent.WaitForExit(120000)) { throw 'Application has not completed controlled shutdown; update cancelled' }
-    }
-    # Stage beside the installed EXE so replacement and rollback stay on its volume.
+    $parent = Get-Process -Id $ParentId -ErrorAction Stop
+    if ($parent.Path -ne $target.FullName) { throw 'Unexpected parent process' }
+    # Complete identity/signature/digest and destination staging BEFORE readiness.
     $staged = $target.FullName + '.' + [guid]::NewGuid().ToString('N') + '.new'
     Copy-Item -LiteralPath $source.FullName -Destination $staged
     if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ne $ExpectedSHA256) { throw 'Staged digest mismatch' }
+    Write-State 'helper.state' 'ready'
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    do {
+        $state = Read-State 'app.state'
+        if ($state -eq 'abort') { throw 'Application cancelled update or could not save' }
+        if ($state -eq 'commit' -and $parent.HasExited) { break }
+        if ($parent.HasExited -and $state -ne 'commit') { throw 'Application exited without shutdown approval' }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($state -ne 'commit' -or -not $parent.HasExited) { throw 'Controlled shutdown timed out' }
     $backup = $target.FullName + '.' + [guid]::NewGuid().ToString('N') + '.backup'
     [IO.File]::Replace($staged, $target.FullName, $backup)
     $replacementStarted = $true
-    # Launch unelevated through Explorer so startup/single-instance identities remain unchanged.
-    $shell = New-Object -ComObject Shell.Application
-    $shell.ShellExecute($target.FullName, '', $target.DirectoryName, 'open', 1)
-    Start-Sleep -Seconds 5
-    $running = @(Get-Process -Name $target.BaseName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target.FullName })
-    if ($running.Count -eq 0) { throw 'Updated executable did not stay running' }
+    Request-Restart 'new'
     Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
-    Write-Host "Updated $ApplicationId to $ExpectedVersion at $($target.FullName)"
+    Write-State 'helper.state' 'done'
 } catch {
-    if ($replacementStarted -and $backup -and (Test-Path -LiteralPath $backup)) {
-        Copy-Item -LiteralPath $backup -Destination $TargetPath -Force
-        $shell = New-Object -ComObject Shell.Application
-        $shell.ShellExecute($TargetPath, '', (Split-Path $TargetPath), 'open', 1)
-    }
-    Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Update could not be installed') | Out-Null
+    $failure = $_.Exception.Message
+    try {
+        if ($replacementStarted -and $backup -and (Test-Path -LiteralPath $backup)) {
+            Copy-Item -LiteralPath $backup -Destination $TargetPath -Force
+            Request-Restart 'rollback'
+            Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
+        }
+    } catch { $failure += '; rollback failed: ' + $_.Exception.Message }
+    Write-State 'helper.state' ('failed:' + $failure)
     exit 1
+} finally {
+    if ($staged -and (Test-Path -LiteralPath $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue }
 }

@@ -14,13 +14,14 @@ public sealed class DesktopUpdateService
     private readonly bool _memoria;
     private readonly Func<string, bool> _confirm;
     private readonly Action<string> _notice, _recommend;
-    private readonly Func<Task> _shutdown;
+    private readonly Func<Task> _shutdown, _prepareShutdown;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private UpdateManifest? _available;
     private DateTime _lastCheck = DateTime.MinValue;
     public DesktopUpdateService(string id, string repo, Func<string, bool> confirm, Action<string> notice,
-        Action<string> recommend, Func<Task> shutdown, bool memoria = false)
+        Action<string> recommend, Func<Task> shutdown, bool memoria = false, Func<Task>? prepareShutdown = null)
     {
+        _prepareShutdown = prepareShutdown ?? (() => Task.CompletedTask);
         _id = id; _memoria = memoria; _confirm = confirm; _notice = notice; _recommend = recommend; _shutdown = shutdown;
         _client = new ReleaseClient(id, repo, Assembly.GetEntryAssembly()!.GetName().Version!.ToString(3));
     }
@@ -31,6 +32,7 @@ public sealed class DesktopUpdateService
         bool helperStarted = false;
         try
         {
+            CleanupExpiredPayloads();
             if (manual || DateTime.UtcNow - _lastCheck > TimeSpan.FromMinutes(15))
             {
                 _available = await _client.CheckAsync(); _lastCheck = DateTime.UtcNow;
@@ -43,15 +45,21 @@ public sealed class DesktopUpdateService
             var helper = Extract("InstalledUpdates.Apply-Update.ps1", Path.GetDirectoryName(binary)!);
             if (_memoria) helper = Extract("InstalledUpdates.Install-Memoria.ps1", Path.GetDirectoryName(binary)!);
             var target = Environment.ProcessPath ?? throw new InvalidOperationException("Executable path unavailable.");
-            var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = true, Verb = "runas" };
-            foreach (var arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
+            var directory = Path.GetDirectoryName(binary)!;
+            var launcher = Extract("InstalledUpdates.Launch-Update.ps1", directory);
+            var arguments = new[]
+            { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper,
                 "-PublishedBinary", binary, "-TargetPath", target, "-ExpectedSHA256", _available.Sha256,
                 "-ExpectedSize", _available.Size.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-ExpectedVersion", _available.Version, "-ApplicationId", _id,
-                "-ParentId", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) }) info.ArgumentList.Add(arg);
-            using var process = Process.Start(info) ?? throw new InvalidOperationException("Update helper did not start.");
+                "-ParentId", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-SessionDirectory", directory };
+            File.WriteAllText(Path.Combine(directory, "request.json"), System.Text.Json.JsonSerializer.Serialize(new { arguments, target }));
+            var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher, "-SessionDirectory", directory }) info.ArgumentList.Add(arg);
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Original-user update companion did not start.");
             helperStarted = true;
-            await _shutdown();
+            await UpdateHandshake.PrepareAndExitAsync(directory, _prepareShutdown, _shutdown);
         }
         catch (Exception ex) { if (manual) _notice("업데이트를 완료할 수 없습니다. " + ex.Message); }
         finally
@@ -61,6 +69,20 @@ public sealed class DesktopUpdateService
                 try { Directory.Delete(Path.GetDirectoryName(downloaded)!, true); } catch { }
             }
             _gate.Release();
+        }
+    }
+    private static void CleanupExpiredPayloads()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "InstalledUpdates");
+        if (!Directory.Exists(root)) return;
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
+            try
+            {
+                if (Directory.GetCreationTimeUtc(directory) < DateTime.UtcNow.AddDays(-1)) Directory.Delete(directory, true);
+            }
+            catch { } // An active helper or antivirus may still hold a handle.
         }
     }
     private static string Extract(string resource, string directory)

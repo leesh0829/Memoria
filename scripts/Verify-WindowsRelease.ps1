@@ -14,7 +14,7 @@ try {
     Add-Type -AssemblyName System.Drawing
     $icon = [Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
     if ($null -eq $icon) { throw 'Published executable has no icon' }; $icon.Dispose()
-    foreach ($scriptPath in @('Updates/Apply-Update.ps1', 'scripts/Install-Memoria.ps1')) {
+    foreach ($scriptPath in @('Updates/Apply-Update.ps1', 'Updates/Launch-Update.ps1', 'scripts/Test-UpdateProtocol.ps1', 'scripts/Install-Memoria.ps1')) {
         $parseErrors = $null; $tokens = $null
         [Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null
         if ($parseErrors.Count -gt 0) { throw "PowerShell parse failure: $parseErrors" }

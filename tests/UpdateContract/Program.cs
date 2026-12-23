@@ -50,7 +50,29 @@ route = _ => new(System.Net.HttpStatusCode.Redirect) { Headers = { Location = ne
 await RejectAsync(async () => { await network.DownloadAsync(manifest); });
 route = _ => new(System.Net.HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://evil.test/payload.exe") } };
 await RejectAsync(async () => { await network.DownloadAsync(manifest); });
-Console.WriteLine($"PASS: {passed} update contract and HTTP checks");
+var session = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); Directory.CreateDirectory(session);
+try
+{
+    bool prepared = false, exited = false;
+    Func<Task> prepare = () => { prepared = true; return Task.CompletedTask; };
+    Func<Task> exit = () => { exited = true; return Task.CompletedTask; };
+    File.WriteAllText(Path.Combine(session, "helper.state"), "failed:signature rejected");
+    try { await UpdateHandshake.PrepareAndExitAsync(session, prepare, exit); throw new Exception("Rejected preflight exited"); } catch (InvalidOperationException) { }
+    if (prepared || exited || File.ReadAllText(Path.Combine(session,"app.state")) != "abort") throw new Exception("Preflight must preserve parent"); passed++;
+    File.WriteAllText(Path.Combine(session, "helper.state"), "ready");
+    try { await UpdateHandshake.PrepareAndExitAsync(session, () => throw new IOException("save failed"), exit); throw new Exception("Save failure accepted"); } catch (IOException) { }
+    if (exited || File.ReadAllText(Path.Combine(session,"app.state")) != "abort") throw new Exception("Save failure must abort"); passed++;
+    await UpdateHandshake.PrepareAndExitAsync(session, prepare, exit);
+    if (!prepared || !exited || File.ReadAllText(Path.Combine(session,"app.state")) != "commit") throw new Exception("Ready/save/commit/exit order broken"); passed++;
+    try { await UpdateHandshake.PrepareAndExitAsync(session, prepare, () => throw new IOException("exit failed")); throw new Exception("Exit failure accepted"); } catch (IOException) { }
+    if (File.ReadAllText(Path.Combine(session,"app.state")) != "abort") throw new Exception("Exit failure must revoke commit"); passed++;
+    File.Delete(Path.Combine(session,"helper.state")); exited = false;
+    try { await UpdateHandshake.PrepareAndExitAsync(session, prepare, exit, TimeSpan.FromMilliseconds(1)); throw new Exception("Missing helper accepted"); } catch (TimeoutException) { }
+    if (exited || File.ReadAllText(Path.Combine(session,"app.state")) != "abort") throw new Exception("Timeout must preserve parent"); passed++;
+}
+finally { Directory.Delete(session, true); }
+
+Console.WriteLine($"PASS: {passed} update contract, HTTP and handshake checks");
 
 sealed class FakeHttp(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
 {

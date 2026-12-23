@@ -9,7 +9,8 @@ param(
     [long]$ExpectedSize,
     [string]$ExpectedVersion,
     [string]$ApplicationId,
-    [int]$ParentId
+    [int]$ParentId,
+    [string]$SessionDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -20,7 +21,7 @@ if ($PublishedBinary) {
     if ($ApplicationId -ne 'Memoria' -or [IO.Path]::GetFileName($TargetPath) -ne 'Memoria.exe') { throw 'Foreign Memoria update' }
     $helper = Join-Path $PSScriptRoot 'Apply-Update.ps1'
     if (-not (Test-Path -LiteralPath $helper)) { $helper = Join-Path $PSScriptRoot '..\Updates\Apply-Update.ps1' }
-    & $helper -PublishedBinary $PublishedBinary -TargetPath $TargetPath -ExpectedSHA256 $ExpectedSHA256 -ExpectedSize $ExpectedSize -ExpectedVersion $ExpectedVersion -ApplicationId $ApplicationId -ParentId $ParentId
+    & $helper -PublishedBinary $PublishedBinary -TargetPath $TargetPath -ExpectedSHA256 $ExpectedSHA256 -ExpectedSize $ExpectedSize -ExpectedVersion $ExpectedVersion -ApplicationId $ApplicationId -ParentId $ParentId -SessionDirectory $SessionDirectory
     exit $LASTEXITCODE
 }
 
