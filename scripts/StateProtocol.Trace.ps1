@@ -56,15 +56,17 @@ function Read-ProtocolState([string]$directory, [string]$name, [switch]$Trace) {
                 return $trimmed
             }
             return $reader.ReadToEnd().Trim()
-        } catch [IO.FileNotFoundException] {
-            if ($Trace) { Write-ProtocolTrace 'read' $phase 'file-not-found' $path $lease $stream $_ @{} }; return ''
-        } catch [IO.DirectoryNotFoundException] {
-            if ($Trace) { Write-ProtocolTrace 'read' $phase 'directory-not-found' $path $lease $stream $_ @{} }; return ''
-        } catch [IO.IOException] {
-            if ($Trace) { Write-ProtocolTrace 'read' $phase 'io-exception' $path $lease $stream $_ @{} }
-            if ($_.Exception -is [IO.InvalidDataException] -or [DateTime]::UtcNow -ge $deadline) { throw }
-        } catch [UnauthorizedAccessException] {
-            if ($Trace) { Write-ProtocolTrace 'read' $phase 'access-exception' $path $lease $stream $_ @{} }; if ([DateTime]::UtcNow -ge $deadline) { throw }
+        } catch {
+            # Classify the actual exception; native PS5.1 typed catches selected a
+            # not-found body for a real lease sharing IOException in retained CI.
+            $actual = $_.Exception
+            while (($actual -is [Management.Automation.RuntimeException] -or $actual -is [Reflection.TargetInvocationException]) -and $actual.InnerException) { $actual = $actual.InnerException }
+            if ($Trace) { Write-ProtocolTrace 'read' $phase ('actual-' + $actual.GetType().Name) $path $lease $stream $_ @{} }
+            if ($actual -is [IO.FileNotFoundException] -or $actual -is [IO.DirectoryNotFoundException]) { return '' }
+            if ($actual -is [IO.InvalidDataException]) { throw }
+            if ($actual -is [IO.IOException] -or $actual -is [UnauthorizedAccessException]) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw }
+            } else { throw }
         } finally { if ($reader) { $reader.Dispose() }; if ($stream) { $stream.Dispose() }; if ($lease) { $lease.Dispose() } }
         Start-Sleep -Milliseconds 20
     } while ($true)

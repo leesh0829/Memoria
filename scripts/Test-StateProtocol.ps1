@@ -1,14 +1,13 @@
 [CmdletBinding()]
-param([string]$Directory, [ValidateSet('main','writer','reader','lock')][string]$Worker = 'main')
+param([string]$Directory, [ValidateSet('main','writer','reader','lock','lease','lease-short')][string]$Worker = 'main')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($Worker -in @('reader', 'writer')) { . (Join-Path $PSScriptRoot 'StateProtocol.Trace.ps1') }
-else { . (Join-Path $PSScriptRoot '../Updates/StateProtocol.ps1') }
+. (Join-Path $PSScriptRoot '../Updates/StateProtocol.ps1')
 $names = @('app.state','launch.state','helper.state')
 try {
 if ($Worker -eq 'writer') {
-    foreach ($index in 1..200) { foreach ($name in $names) { Publish-ProtocolState $Directory $name ("$index" + ':' + ('x' * 8192)) -Trace } }
-    foreach ($name in $names) { Publish-ProtocolState $Directory $name ('200:' + ('x' * 8192)) -Trace }
+    foreach ($index in 1..200) { foreach ($name in $names) { Publish-ProtocolState $Directory $name ("$index" + ':' + ('x' * 8192)) } }
+    foreach ($name in $names) { Publish-ProtocolState $Directory $name ('200:' + ('x' * 8192)) }
     exit 0
 }
 if ($Worker -eq 'reader') {
@@ -19,7 +18,7 @@ if ($Worker -eq 'reader') {
         $allFinal = $true
         foreach ($name in $names) {
             $readStarted = [DateTime]::UtcNow
-            try { $value = Read-ProtocolState $Directory $name -Trace:($seen.ContainsKey($name)) } catch {
+            try { $value = Read-ProtocolState $Directory $name } catch {
                 throw "Read failed: name=$name lease=$(Join-Path $Directory ($name + '.lock')) elapsedMs=$(([DateTime]::UtcNow - $readStarted).TotalMilliseconds); $($_.Exception.ToString())"
             }
             if (-not $value -and $seen.ContainsKey($name)) {
@@ -34,6 +33,20 @@ if ($Worker -eq 'reader') {
         if ($allFinal) { exit 0 }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw 'Final commit/launch/completion message was lost'
+}
+if ($Worker -in @('lease', 'lease-short')) {
+    $held = [IO.FileStream]::new((Join-Path $Directory 'classification.state.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        Publish-ProtocolState $Directory 'lease.ready' 'ready'
+        $limit = [DateTime]::UtcNow.AddSeconds(15)
+        $signal = if ($Worker -eq 'lease-short') { 'lease.begin' } else { 'lease.release' }
+        while (-not [IO.File]::Exists((Join-Path $Directory $signal))) {
+            if ([DateTime]::UtcNow -ge $limit) { throw 'Lease fixture release deadline expired' }
+            Start-Sleep -Milliseconds 10
+        }
+        if ($Worker -eq 'lease-short') { Start-Sleep -Milliseconds 400 }
+    } finally { $held.Dispose() }
+    exit 0
 }
 if ($Worker -eq 'lock') {
     # Deliberately deny rename; a publisher must recover after this transient lock.
@@ -98,6 +111,41 @@ try {
         if (@(Get-ChildItem $Directory -Filter '.message-*').Count -ne 0) { throw "Replacement leaked temporary/backup file $index" }
     }
     Write-Host "PASS native: initial and repeated atomic UTF-8 replacement on PowerShell $($PSVersionTable.PSVersion)"
+    # Warm this exact production read callsite with both true not-found cases,
+    # then prove a held existing-state lease produces a bounded sharing exception.
+    function Read-ClassificationState([string]$parent) { Read-ProtocolState $parent 'classification.state' }
+    if ((Read-ClassificationState $Directory) -ne '') { throw 'Missing state must remain empty' }
+    if ((Read-ClassificationState (Join-Path $Directory 'absent-parent')) -ne '') { throw 'Missing directory must remain empty' }
+    $classificationFrame = '1:' + ('x' * 8192)
+    Publish-ProtocolState $Directory 'classification.state' $classificationFrame
+    $leaseWorker = Start-Worker 'lease'
+    $limit = [DateTime]::UtcNow.AddSeconds(10)
+    while ((Read-ProtocolState $Directory 'lease.ready') -ne 'ready') {
+        if ([DateTime]::UtcNow -ge $limit) { throw 'Exclusive lease holder did not initialize' }; Start-Sleep -Milliseconds 10
+    }
+    $sharingFailure = $null
+    $started = [DateTime]::UtcNow
+    try { $unexpected = Read-ClassificationState $Directory } catch { $sharingFailure = $_ }
+    $elapsed = ([DateTime]::UtcNow - $started).TotalMilliseconds
+    $stillHeld = -not $leaseWorker.HasExited
+    [IO.File]::WriteAllText((Join-Path $Directory 'lease.release'), 'release')
+    Wait-Worker $leaseWorker 10000 'Exclusive lease holder failed'
+    if ($null -eq $sharingFailure) { throw 'Lease sharing violation was returned as missing/success' }
+    $actual = $sharingFailure.Exception
+    while (($actual -is [Management.Automation.RuntimeException] -or $actual -is [Reflection.TargetInvocationException]) -and $actual.InnerException) { $actual = $actual.InnerException }
+    Write-Host "Native classification: type=$($actual.GetType().FullName) HResult=$($actual.HResult) elapsedMs=$elapsed holderStillActive=$stillHeld"
+    if (-not $stillHeld -or $actual -isnot [IO.IOException] -or ($actual.HResult -band 65535) -ne 32 -or $elapsed -lt 1800 -or $elapsed -gt 10000) { throw 'Lease contention did not preserve bounded actual sharing failure' }
+    if ((Read-ClassificationState $Directory) -cne $classificationFrame) { throw 'Read failed to recover exact frame after lease release' }
+    foreach ($marker in @('lease.ready','lease.release','lease.begin')) { Remove-Item -LiteralPath (Join-Path $Directory $marker) -Force -ErrorAction SilentlyContinue }
+    $shortLeaseWorker = Start-Worker 'lease-short'
+    $limit = [DateTime]::UtcNow.AddSeconds(10)
+    while ((Read-ProtocolState $Directory 'lease.ready') -ne 'ready') {
+        if ([DateTime]::UtcNow -ge $limit) { throw 'Transient lease holder did not initialize' }; Start-Sleep -Milliseconds 10
+    }
+    [IO.File]::WriteAllText((Join-Path $Directory 'lease.begin'), 'begin')
+    if ((Read-ClassificationState $Directory) -cne $classificationFrame) { throw 'Transient lease sharing retry did not recover exact frame' }
+    Wait-Worker $shortLeaseWorker 10000 'Transient lease holder failed'
+    Write-Host 'PASS native: production read distinguishes real missing paths from bounded sharing failure and recovers after persistent/transient lease release'
     Publish-ProtocolState $Directory 'locked.state' 'old'
     $locker = Start-Worker 'lock'
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
