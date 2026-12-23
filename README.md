@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/app-icon-v1/icon.png" alt="Memoria icon" width="128" height="128" />
+</p>
+
 # Memoria
 
 > 저장하지 않아도 사라지지 않는 빠르게 켜는 메모장 + 그룹/날짜 정리 + 매일 체크리스트 → 금요일 주간보고 자동 생성. 네이티브 Windows 데스크톱 앱.

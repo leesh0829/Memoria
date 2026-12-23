@@ -1,0 +1,51 @@
+{
+  "project": "Memoria",
+  "generator": "OpenAI built-in imagegen",
+  "prompt": "Use case: logo-brand. Asset type: final production square app icon, one icon only. Style: beautifully crafted modern app icon, crisp bold illustrated shapes, subtle sculptural depth, restrained soft lighting, high contrast, clean silhouette readable at 32 pixels, polished indie software identity. Composition: square 1:1 canvas, fully opaque colored background filling the entire canvas edge to edge, center the main emblem inside the middle 72 percent, generous consistent safe margin, no outer frame, no presentation mockup. No lettering, no words, no watermark, no tiny details, no collage, no multiple icons. Project context: Memoria. Subject: an elegant layered ivory memo pad with a rounded lavender bookmark tab and one small mint check mark, a simple flowing fold hinting at remembered notes and automatic saving, a focused personal notepad and weekly journal. Palette: deep plum purple full background, warm ivory paper, lavender tab, mint checkmark.",
+  "files": [
+    {
+      "file": "apple-touch-icon.png",
+      "sha256": "b3bb431b2d6be5a0131770691f3f525964c5f136886bee9700ef82e6d5369b3e"
+    },
+    {
+      "file": "icon-128.png",
+      "sha256": "06f6fa8a3c999ef748c7bd506a2719a5e4f7b577f28927528ae426157f41a8c4"
+    },
+    {
+      "file": "icon-16.png",
+      "sha256": "6704ea7beb5de1a29352bac141f6fa58756d833ba7ff359f2af26fe12f922570"
+    },
+    {
+      "file": "icon-192.png",
+      "sha256": "46648805f15573168ab71f6d255ca92bd6ec3b69a826144f9c474970352d55bb"
+    },
+    {
+      "file": "icon-256.png",
+      "sha256": "058288a529ac72997955a715dd57227a330d1544d5221ef4dd0223442fe3edcc"
+    },
+    {
+      "file": "icon-32.png",
+      "sha256": "4f4c0e3c99e3e3402426334e3a7e25433cdfb73bfad391b61cab71a5adc389c9"
+    },
+    {
+      "file": "icon-512.png",
+      "sha256": "56e16fb300b5b7ed21739fb8ac1df3f24b34c67c4553f1208ed24116fa8ddedf"
+    },
+    {
+      "file": "icon-64.png",
+      "sha256": "fc9818451eaa1337b0aec7625ed1edb5f02abb6a97b09efb908156e71aef152e"
+    },
+    {
+      "file": "icon.ico",
+      "sha256": "90f7811edf195e9b7b7b03777c1a5228e2998559db8a2191a78cfef465af600c"
+    },
+    {
+      "file": "icon.png",
+      "sha256": "5bf3a69d23928c3fc162fba8661d9a49a683ee774c755e34064fecba3b1a0405"
+    },
+    {
+      "file": "source.png",
+      "sha256": "a73e784371f8416df19db48aedd25a664c9a04dde62b2c63ca3b6f8a2bc39d90"
+    }
+  ]
+}
