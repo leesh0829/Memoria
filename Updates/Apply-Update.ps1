@@ -52,8 +52,11 @@ try {
     $oldVersion = $target.VersionInfo.ProductVersion.Split('+')[0]
     $newVersion = $source.VersionInfo.ProductVersion.Split('+')[0]
     if ($newVersion -ne $ExpectedVersion -or [version]$newVersion -le [version]$oldVersion -or $source.VersionInfo.ProductName -ne $ApplicationId) { throw 'Foreign or stale executable' }
-    $oldSignature = Get-AuthenticodeSignature -LiteralPath $target.FullName
-    $newSignature = Get-AuthenticodeSignature -LiteralPath $source.FullName
+    # Resolve only this host's inbox implementation; inherited module discovery
+    # must not select another runtime's Security module. Missing/failed import fails closed.
+    Import-Module -Name (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1') -Force -ErrorAction Stop
+    $oldSignature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $target.FullName
+    $newSignature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $source.FullName
     if ($oldSignature.Status -eq 'Valid') {
         if ($newSignature.Status -ne 'Valid' -or $oldSignature.SignerCertificate.Thumbprint -ne $newSignature.SignerCertificate.Thumbprint) { throw 'Signing identity changed' }
     } elseif ($oldSignature.Status -ne 'NotSigned' -or $newSignature.Status -ne 'NotSigned') { throw 'Invalid or changed signing identity' }

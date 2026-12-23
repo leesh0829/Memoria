@@ -90,12 +90,43 @@ class Program {
         if ($scenario -eq 'reject-preflight') { $hash = '0' * 64 }
         $helperArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'Updates/Apply-Update.ps1'),'-PublishedBinary',$binary,'-TargetPath',$target,'-ExpectedSHA256',$hash,'-ExpectedSize',(Get-Item $binary).Length.ToString(),'-ExpectedVersion','1.0.1','-ApplicationId','UpdateFixture','-ParentId',$parent.Id.ToString(),'-SessionDirectory',$session)
         if ($scenario -eq 'exit-interleaving') { $helperArgs += '-TestReadBarrier' }
+        if ($scenario -in @('reject-preflight', 'save-failure')) {
+            if ($sourceSignature -ne 'NotSigned' -or $installedSignature -ne 'NotSigned') { throw 'Expected unsigned native fixture binaries' }
+            $unsuitableModules = Join-Path $case 'unsuitable-module-discovery'
+            New-Item -ItemType Directory $unsuitableModules | Out-Null
+            $invocationFile = Join-Path $session 'security-invocation.json'
+            @{ helper = (Join-Path $repo 'Updates/Apply-Update.ps1'); modulePath = $unsuitableModules; parameters = @{
+                PublishedBinary = $binary; TargetPath = $target; ExpectedSHA256 = $hash; ExpectedSize = (Get-Item $binary).Length;
+                ExpectedVersion = '1.0.1'; ApplicationId = 'UpdateFixture'; ParentId = $parent.Id; SessionDirectory = $session
+            } } | ConvertTo-Json -Depth 5 | Set-Content $invocationFile
+            $probe = Join-Path $session 'security-probe.ps1'
+@'
+param([Parameter(Mandatory)][string]$InvocationFile)
+$ErrorActionPreference = 'Stop'
+# Load only unrelated fixture prerequisites before hiding discovery. Security is
+# deliberately absent so the actual helper must select its own inbox manifest.
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1') -ErrorAction Stop
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
+$invocation = [IO.File]::ReadAllText($InvocationFile) | ConvertFrom-Json
+$parameters = @{}
+foreach ($property in $invocation.parameters.PSObject.Properties) { $parameters[$property.Name] = $property.Value }
+Remove-Module Microsoft.PowerShell.Security -Force -ErrorAction SilentlyContinue
+$env:PSModulePath = [string]$invocation.modulePath
+[IO.File]::WriteAllText((Join-Path $parameters.SessionDirectory 'modulepath-probe.state'), $env:PSModulePath)
+& $invocation.helper @parameters
+'@ | Set-Content $probe
+            $helperArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$probe,'-InvocationFile',$invocationFile)
+        }
         @{ arguments = $helperArgs; target = $target } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $session 'request.json')
         $launchArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $repo 'Updates/Launch-Update.ps1'),'-SessionDirectory',$session)
         if (-not $InteractiveUac) { $launchArgs += '-AlreadyElevated' }
         $quoted = @($launchArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
         $launcher = Start-Process powershell.exe -ArgumentList $quoted -PassThru
         $status = Join-Path $session 'helper.state'
+        if ($scenario -in @('reject-preflight', 'save-failure')) {
+            Wait-State (Join-Path $session 'modulepath-probe.state') $unsuitableModules
+            Write-Host "Native signature probe: $scenario uses deliberately unsuitable discovery path $unsuitableModules"
+        }
         if ($scenario -eq 'reject-preflight') {
             Wait-State $status 'failed:Update size/digest mismatch'; if ($parent.HasExited) { throw 'Preflight rejection stopped parent' }
         } else {

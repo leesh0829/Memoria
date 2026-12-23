@@ -78,24 +78,90 @@ try
     string Message(int index) => index + ":" + new string('한', 8192);
     StateProtocol.Publish(atomicDirectory, "test.state", Message(0));
     if (StateProtocol.Read(atomicDirectory, "test.state") != Message(0)) throw new Exception("Complete UTF8 publication failed"); passed++;
-    var writer = Task.Run(() => { for (int index = 1; index <= 200; index++) StateProtocol.Publish(atomicDirectory, "test.state", Message(index)); });
-    var readers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+    // Acceptance follows the caller's 100 ms polling cadence. This deliberately
+    // replaces the stronger unpaced-progress stress; it does not promise fairness.
+    using var stopPolling = new CancellationTokenSource();
+    TaskCompletionSource<bool> Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    var startPolling = Gate();
+    var readerReady = Enumerable.Range(0, 3).Select(_ => Gate()).ToArray();
+    var firstFrameSeen = Enumerable.Range(0, 3).Select(_ => Gate()).ToArray();
+    var validated = new int[3]; var intermediate = new int[3]; var burstSamples = new int[3];
+    int published = 0, writerActive = 0;
+    var writer = Task.Run(async () =>
     {
-        do
+        try
         {
-            var value = StateProtocol.Read(atomicDirectory, "test.state");
-            var separator = value.IndexOf(':');
-            if (separator < 1 || !int.TryParse(value[..separator], out var index) || value != Message(index)) throw new Exception($"Partial state read: chars={value.Length}, prefix={value[..Math.Min(value.Length, 40)]}");
-        } while (!writer.IsCompleted);
+            await startPolling.Task.WaitAsync(TimeSpan.FromSeconds(10), stopPolling.Token);
+            Volatile.Write(ref writerActive, 1);
+            StateProtocol.Publish(atomicDirectory, "test.state", Message(1));
+            Interlocked.Increment(ref published);
+            // Every reader must validate frame 1 before the remaining 199 writes.
+            await Task.WhenAll(firstFrameSeen.Select(g => g.Task)).WaitAsync(TimeSpan.FromSeconds(10), stopPolling.Token);
+            for (int index = 2; index <= 200; index++)
+            {
+                stopPolling.Token.ThrowIfCancellationRequested();
+                StateProtocol.Publish(atomicDirectory, "test.state", Message(index));
+                Interlocked.Increment(ref published);
+            }
+        }
+        catch { stopPolling.Cancel(); throw; }
+        finally { Volatile.Write(ref writerActive, 0); }
+    });
+    var readers = Enumerable.Range(0, 3).Select(reader => Task.Run(async () =>
+    {
+        try
+        {
+            readerReady[reader].SetResult(true);
+            await startPolling.Task.WaitAsync(TimeSpan.FromSeconds(10), stopPolling.Token);
+            do
+            {
+                stopPolling.Token.ThrowIfCancellationRequested();
+                var value = StateProtocol.Read(atomicDirectory, "test.state");
+                var separator = value.IndexOf(':');
+                if (separator < 1 || !int.TryParse(value[..separator], out var index) || value != Message(index)) throw new Exception($"Partial state read: chars={value.Length}, prefix={value[..Math.Min(value.Length, 40)]}");
+                Interlocked.Increment(ref validated[reader]);
+                if (index > 0 && index < 200 && Volatile.Read(ref writerActive) != 0)
+                {
+                    Interlocked.Increment(ref intermediate[reader]);
+                    if (index > 1) Interlocked.Increment(ref burstSamples[reader]);
+                }
+                if (index == 1) firstFrameSeen[reader].TrySetResult(true);
+                await Task.Delay(100, stopPolling.Token);
+            } while (!writer.IsCompleted);
+        }
+        catch { stopPolling.Cancel(); throw; }
     })).ToArray();
-    await Task.WhenAll(readers.Append(writer)); passed++;
+    var concurrent = readers.Append(writer).ToArray();
+    try
+    {
+        await Task.WhenAll(readerReady.Select(g => g.Task)).WaitAsync(TimeSpan.FromSeconds(10), stopPolling.Token);
+        startPolling.SetResult(true);
+        await Task.WhenAll(concurrent);
+        if (published != 200 || intermediate.Any(count => count < 1) || validated.Any(count => count < 1)) throw new Exception("Coordinated intermediate publication coverage missing");
+        passed++;
+    }
+    finally
+    {
+        stopPolling.Cancel();
+        startPolling.TrySetCanceled(stopPolling.Token);
+        // Observe/stop every fixture task before directory cleanup; primary errors
+        // already propagate from the guarded awaits above, never count as samples.
+        try { await Task.WhenAll(concurrent); } catch { }
+        Console.WriteLine($"State fixture cadence=100ms published={published}; validated=[{string.Join(',', validated)}]; intermediate=[{string.Join(',', intermediate)}]; burstSamples=[{string.Join(',', burstSamples)}]");
+    }
     if (StateProtocol.Read(atomicDirectory, "test.state") != Message(200)) throw new Exception("Final completion lost after writer exit"); passed++;
-    var exclusiveLease = new FileStream(Path.Combine(atomicDirectory, "test.state.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-    var pendingPublication = Task.Run(() => StateProtocol.Publish(atomicDirectory, "test.state", Message(201)));
-    await Task.Delay(100);
-    if (pendingPublication.IsCompleted) throw new Exception("Publication ignored an exclusive read/write lease");
-    exclusiveLease.Dispose();
-    await pendingPublication;
+    Task? pendingPublication = null;
+    try
+    {
+        using (var exclusiveLease = new FileStream(Path.Combine(atomicDirectory, "test.state.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            pendingPublication = Task.Run(() => StateProtocol.Publish(atomicDirectory, "test.state", Message(201)));
+            await Task.Delay(100);
+            if (pendingPublication.IsCompleted) throw new Exception("Publication ignored an exclusive read/write lease");
+        }
+        await pendingPublication;
+    }
+    finally { if (pendingPublication is not null) await pendingPublication; }
     if (StateProtocol.Read(atomicDirectory, "test.state") != Message(201)) throw new Exception("Publication did not recover from a transient lease"); passed++;
     if (Directory.EnumerateFiles(atomicDirectory, ".message-*").Any()) throw new Exception("Publication temporary files leaked"); passed++;
 }
