@@ -375,3 +375,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.9.2]: https://github.com/leesh0829/Memoria/compare/v0.9.1...v0.9.2
 [0.1.1]: https://github.com/leesh0829/Memoria/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/leesh0829/Memoria/releases/tag/v0.1.0
+
+## 0.15.3 — 2026-12-29
+
+- Add a Windows Setup.exe wizard with installation directory, shortcuts and uninstall registration.
+- Preserve adjacent configuration and user data during reinstall/uninstall.
+- Retain the existing verified runtime EXE update protocol for compatibility.
