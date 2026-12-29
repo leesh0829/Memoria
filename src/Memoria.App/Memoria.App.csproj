@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\Memoria.Core\Memoria.Core.csproj" />
@@ -26,7 +26,7 @@
     <AssemblyName>Memoria</AssemblyName>
     <Product>Memoria</Product>
     <!-- 개발/로컬 빌드용 기본 버전. 릴리스는 release.yml이 태그값(-p:Version)으로 덮어씀. 릴리스 시 함께 올릴 것. -->
-    <Version>0.15.2</Version>
+    <Version>0.15.3</Version>
   </PropertyGroup>
 
   <ItemGroup>

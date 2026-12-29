@@ -1,11 +1,27 @@
+# 설치 마법사 배포 (사용자 요청, 2026-12-29)
+
+- 일반 사용자는 Releases의 `Memoria-<version>-Setup.exe` 설치 마법사를 사용한다. 기존 설치 경로와 데이터를 유지한다.
+- 아래 소스 빌드·설치 스크립트는 개발자용 대체 경로로 유지한다. Windows CI가 런타임과 설치 마법사를 함께 검증한다.
+- 설치 마법사는 사용자의 실행 중인 앱을 강제 종료하거나 사용자 데이터를 제거하지 않는다.
+
 # Memoria 작업 지침
+
+## 버전 변경 시 필수 커밋·푸시
+
+- 사용자가 매번 요청하지 않아도 버전을 올릴 때마다 해당 버전의 코드·테스트·CHANGELOG 변경 사항을 Git 커밋으로 기록한다.
+- 커밋 전에 가능한 검증을 수행한다. Windows 빌드·테스트가 환경 제한으로 미검증이면 커밋 설명과 최종 안내에 그 상태를 정확히 기록한다.
+- 커밋 후 현재 브랜치의 설정된 원격 브랜치로 푸시한다. 매번 별도 요청이나 확인을 받지 않는다.
+- 강제 푸시는 하지 않는다. 권한·인증·환경 제한 또는 원격 변경으로 푸시가 실패하면 실패 원인과 필요한 후속 조치를 안내한다.
+- 완료 안내에 버전, 커밋 해시, 검증 결과, 푸시 결과를 포함한다.
 
 ## 필수 로컬 설치 명령
 
+- 사용자에게 실행 명령을 안내할 때는 현재 작업 위치와 관계없이 저장소 폴더로 이동하는 `cd "C:\Users\adelie\Desktop\ToyProject\15_Memoria\1_PROJECT_FILE\Memoria"`를 같은 코드 블록의 첫 줄에 항상 포함한다.
 - 코드 변경 후 사용자에게 긴 `dotnet` 명령을 조합하거나 복사하게 하지 않는다.
 - 관리자 PowerShell에서 아래 저장소 스크립트 한 줄만 실행하도록 안내한다.
 
 ```powershell
+cd "C:\Users\adelie\Desktop\ToyProject\15_Memoria\1_PROJECT_FILE\Memoria"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Memoria.ps1
 ```
 

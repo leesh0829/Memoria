@@ -85,3 +85,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Memoria.ps
 
 ## 라이선스
 TBD
+
+
+## Windows 설치 마법사
+
+[Releases](https://github.com/leesh0829/Memoria/releases)에서 **Memoria-0.15.3-Setup.exe**를 내려받아 실행하세요. 설치 경로를 선택하면 시작 메뉴·바탕화면 바로가기와 Windows 앱 제거 항목이 등록됩니다. 기본 경로는 기존 `C:\Program Files (x86)\Memoria`입니다.
+
+기존 앱은 정상 종료한 뒤 같은 설치 경로에 업데이트하세요. 재설치·제거는 설정과 사용자 데이터를 지우지 않습니다. 함께 있는 `Memoria.exe`와 `update-windows.json`은 기존 자동 업데이트 호환용이며, 처음 설치할 때는 **Setup.exe**를 선택하세요.

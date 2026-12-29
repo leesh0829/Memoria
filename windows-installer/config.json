@@ -1,0 +1,13 @@
+{
+  "id": "Memoria",
+  "name": "Memoria",
+  "applicationId": "Memoria",
+  "repository": "leesh0829/Memoria",
+  "versionSource": "src/Memoria.App/Memoria.App.csproj",
+  "payload": "publish/Memoria.exe",
+  "icon": "src/Memoria.App/Assets/app.ico",
+  "machineScope": true,
+  "output": "publish",
+  "executable": "Memoria.exe",
+  "directory": "Memoria"
+}
